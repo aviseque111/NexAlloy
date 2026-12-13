@@ -250,7 +250,11 @@ private fun loadCommunityCatalog(context: Context): CommunityCatalogState {
         val element = catalog.compatibilities.getOrNull(key) ?: return@getOrPut emptySet()
         when {
             element.isJsonArray -> element.asJsonArray.mapNotNull { item ->
-                item.asJsonObject?.get("packageName")?.takeIf { it.isJsonPrimitive }?.asString
+                item.takeIf { it.isJsonObject }
+                    ?.asJsonObject
+                    ?.get("packageName")
+                    ?.takeIf { it.isJsonPrimitive }
+                    ?.asString
             }.toSet()
 
             element.isJsonObject -> element.asJsonObject.keySet()
@@ -294,9 +298,9 @@ private fun loadCommunityCatalog(context: Context): CommunityCatalogState {
             ?: return@mapNotNull null
         val store = catalog.store[pkg]
         val label = store?.name?.let(::unescapeHtml)
-            ?: runCatching {
-                packageManager.getApplicationLabel(packageInfo.applicationInfo).toString()
-            }.getOrNull()
+            ?: packageInfo.applicationInfo?.let { info ->
+                runCatching { packageManager.getApplicationLabel(info).toString() }.getOrNull()
+            }
             ?: pkg
         CommunityApp(
             packageName = pkg,
