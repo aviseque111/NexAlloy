@@ -193,6 +193,9 @@ class SettingsActivity : ComponentActivity(), SettingApplication.ServiceStateLis
                     },
                     onOpenUrl = ::openUrl,
                     onOpenApp = ::openAppSettings,
+                    onOpenCommunityPatches = {
+                        startActivity(Intent(this, CommunityPatchesActivity::class.java))
+                    },
                 )
             }
         }
@@ -335,6 +338,7 @@ private fun SettingsHomeScreen(
     onDownloadNightly: () -> Unit,
     onOpenUrl: (String) -> Unit,
     onOpenApp: (AppPatchInfo) -> Unit,
+    onOpenCommunityPatches: () -> Unit,
 ) {
     val context = LocalContext.current
     val moduleActivated = moduleStatus == ModuleStatus.Activated
@@ -560,6 +564,19 @@ private fun SettingsHomeScreen(
                                 onClick = { showModuleDetails = true },
                             )
                         }
+                    }
+                }
+
+                item(key = "other_patches_card") {
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    ) {
+                        InfoRow(
+                            title = stringResource(R.string.settings_other_patches),
+                            subtitle = stringResource(R.string.settings_other_patches_summary),
+                            onClick = onOpenCommunityPatches,
+                        )
                     }
                 }
 

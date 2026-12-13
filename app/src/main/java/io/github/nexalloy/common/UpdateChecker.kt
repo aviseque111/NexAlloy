@@ -151,18 +151,7 @@ class UpdateChecker(
         checkJob = launch {
             try {
                 val betaUpdates = requestedBetaUpdates ?: checkBetaUpdates()
-                val releasePath = if (betaUpdates) "tags/autobuild" else "latest"
-                val response = Fuel.get(
-                    "https://api.github.com/repos/$OWNER/$REPO/releases/$releasePath",
-                    headers = mapOf("Accept" to "application/vnd.github.html+json")
-                )
-                if (response.statusCode != 200) {
-                    error("Failed to fetch latest release: HTTP ${response.statusCode}")
-                }
-
-                val content = response.source.readString()
-                Logger.printDebug { content }
-                val release = Gson().fromJson(content, ReleaseInfo::class.java)
+                val release = fetchLatestRelease(betaUpdates)
                 val updateVersion = release.getUpdateVersion(
                     betaUpdates, currentVersionCode, BuildConfig.COMMIT_HASH
                 )
@@ -178,6 +167,155 @@ class UpdateChecker(
             } catch (e: Exception) {
                 Logger.printException({ "checkUpdate error" }, e)
                 if (!silent) Utils.showToastLong("Could not check for a NexAlloy update.")
+            }
+        }
+    }
+
+    /**
+     * The GitHub API allows only 60 unauthenticated requests per hour per IP. Mobile
+     * networks frequently share addresses, so a 403 is common and says nothing about
+     * whether an update exists. Fall back to the release Atom feed, which is served by
+     * github.com and is not subject to API rate limits.
+     */
+    private suspend fun fetchLatestRelease(betaUpdates: Boolean): ReleaseInfo {
+        val apiResult = runCatching { fetchLatestReleaseFromApi(betaUpdates) }
+        val apiError = apiResult.exceptionOrNull()
+        if (apiError == null) return apiResult.getOrThrow()
+
+        Logger.printInfo {
+            "GitHub API update check failed (${apiError.message}); trying releases.atom"
+        }
+        return try {
+            fetchLatestReleaseFromAtom(betaUpdates)
+        } catch (atomError: Exception) {
+            atomError.addSuppressed(apiError)
+            throw atomError
+        }
+    }
+
+    private suspend fun fetchLatestReleaseFromApi(betaUpdates: Boolean): ReleaseInfo {
+        val releasePath = if (betaUpdates) "tags/autobuild" else "latest"
+        val response = Fuel.get(
+            "https://api.github.com/repos/$OWNER/$REPO/releases/$releasePath",
+            headers = mapOf(
+                "Accept" to "application/vnd.github.html+json",
+                "X-GitHub-Api-Version" to "2022-11-28",
+                "User-Agent" to "NexAlloy/${BuildConfig.VERSION_NAME} (${BuildConfig.COMMIT_HASH})",
+            )
+        )
+        val content = response.source.readString()
+        if (response.statusCode != 200) {
+            error("Failed to fetch latest release: HTTP ${response.statusCode} ${content.take(200)}")
+        }
+        Logger.printDebug { content }
+        return Gson().fromJson(content, ReleaseInfo::class.java)
+    }
+
+    private suspend fun fetchLatestReleaseFromAtom(betaUpdates: Boolean): ReleaseInfo {
+        val response = Fuel.get(
+            "https://github.com/$OWNER/$REPO/releases.atom",
+            headers = mapOf(
+                "User-Agent" to "NexAlloy/${BuildConfig.VERSION_NAME} (${BuildConfig.COMMIT_HASH})",
+            )
+        )
+        val content = response.source.readString()
+        if (response.statusCode != 200) {
+            error("Failed to fetch release feed: HTTP ${response.statusCode}")
+        }
+        return parseAtomRelease(content, betaUpdates)
+            ?: error("No matching release in release feed")
+    }
+
+    private fun parseAtomRelease(xml: String, betaUpdates: Boolean): ReleaseInfo? {
+        val entryRegex = Regex("""<entry>(.*?)</entry>""", RegexOption.DOT_MATCHES_ALL)
+        val linkRegex = Regex(
+            """<link\s+rel="alternate"\s+type="text/html"\s+href="([^"]+)""""
+        )
+        val titleRegex = Regex("""<title>(.*?)</title>""", RegexOption.DOT_MATCHES_ALL)
+        val contentRegex = Regex(
+            """<content\s+type="html">(.*?)</content>""", RegexOption.DOT_MATCHES_ALL
+        )
+
+        for (entryMatch in entryRegex.findAll(xml)) {
+            val entry = entryMatch.groupValues[1]
+            val releaseUrl = linkRegex.find(entry)?.groupValues?.get(1) ?: continue
+            val tagName = releaseUrl.substringAfterLast("/releases/tag/", "")
+            if (tagName.isBlank()) continue
+
+            if (betaUpdates) {
+                if (tagName != "autobuild") continue
+            } else {
+                // The feed also contains the autobuild entry and pre-releases.
+                if (!tagName.matches(Regex("""\d+(?:\.\d+)+"""))) continue
+            }
+
+            val title = unescapeXml(titleRegex.find(entry)?.groupValues?.get(1) ?: tagName)
+            val releaseNoteHtml = unescapeXml(
+                contentRegex.find(entry)?.groupValues?.get(1) ?: ""
+            )
+            val commit = if (betaUpdates) {
+                Regex("""/commit/([0-9a-f]{7,40})""").find(releaseNoteHtml)
+                    ?.groupValues?.get(1)?.take(7)
+            } else {
+                null
+            }
+            if (betaUpdates && commit == null) continue
+
+            val assetName = if (betaUpdates) "NexAlloy-$commit.apk" else "NexAlloy-$tagName.apk"
+            val asset = ReleaseAsset(
+                id = tagName.hashCode().toLong(),
+                name = assetName,
+                downloadUrl = "https://github.com/$OWNER/$REPO/releases/download/$tagName/$assetName",
+            )
+            Logger.printInfo { "Using release feed entry $title ($tagName)" }
+            return ReleaseInfo(
+                tagName = tagName,
+                releaseNoteHtml = releaseNoteHtml,
+                releaseUrl = releaseUrl,
+                assets = listOf(asset),
+            )
+        }
+        return null
+    }
+
+    private fun unescapeXml(value: String): String {
+        if (!value.contains('&')) return value
+        return buildString(value.length) {
+            var index = 0
+            while (index < value.length) {
+                val char = value[index]
+                if (char != '&') {
+                    append(char)
+                    index++
+                    continue
+                }
+                val end = value.indexOf(';', index + 1)
+                if (end < 0) {
+                    append(char)
+                    index++
+                    continue
+                }
+                val entity = value.substring(index + 1, end)
+                val replacement = when (entity) {
+                    "amp" -> "&"
+                    "lt" -> "<"
+                    "gt" -> ">"
+                    "quot" -> "\""
+                    "apos" -> "'"
+                    else -> when {
+                        entity.startsWith("#x", ignoreCase = true) ->
+                            entity.substring(2).toIntOrNull(16)?.toChar()?.toString()
+                        entity.startsWith("#") ->
+                            entity.substring(1).toIntOrNull()?.toChar()?.toString()
+                        else -> null
+                    }
+                }
+                if (replacement == null) {
+                    append(value, index, end + 1)
+                } else {
+                    append(replacement)
+                }
+                index = end + 1
             }
         }
     }

@@ -1,0 +1,80 @@
+name: Community build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: community-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Set up JDK
+        uses: actions/setup-java@v5
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+          cache: gradle
+
+      - name: Configure signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEYSTORE_ALIAS: ${{ secrets.KEYSTORE_ALIAS }}
+          KEYSTORE_ALIAS_PASSWORD: ${{ secrets.KEYSTORE_ALIAS_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 --decode > key.jks
+            printf 'KEYSTORE_PASSWORD=%s\n' "$KEYSTORE_PASSWORD" > signing.properties
+            printf 'KEYSTORE_ALIAS=%s\n' "$KEYSTORE_ALIAS" >> signing.properties
+            printf 'KEYSTORE_ALIAS_PASSWORD=%s\n' "$KEYSTORE_ALIAS_PASSWORD" >> signing.properties
+          else
+            keytool -genkeypair \
+              -keystore key.jks \
+              -storetype PKCS12 \
+              -storepass nexalloy \
+              -keypass nexalloy \
+              -alias nexalloy \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=NexAlloy Community Build,O=NexAlloy,C=US"
+            printf 'KEYSTORE_PASSWORD=nexalloy\n' > signing.properties
+            printf 'KEYSTORE_ALIAS=nexalloy\n' >> signing.properties
+            printf 'KEYSTORE_ALIAS_PASSWORD=nexalloy\n' >> signing.properties
+          fi
+          echo "KEYSTORE_FILE=../key.jks" >> signing.properties
+
+      - name: Build release APK
+        run: ./gradlew assembleRelease --stacktrace
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: nexalloy-community-release
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+
+      - name: Publish APK to release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION=$(awk '$1 == "versionCode" {print $3}' app/build.gradle.kts)
+          TAG="community-${GITHUB_RUN_NUMBER}"
+          APK="NexAlloy-2.0.${VERSION}-community-${GITHUB_RUN_NUMBER}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$APK"
+          gh release create "$TAG" "$APK" \
+            --title "NexAlloy community build $TAG" \
+            --notes "Custom build with the community patch browser and update-check fallback. Built from ${GITHUB_SHA:0:7}."
