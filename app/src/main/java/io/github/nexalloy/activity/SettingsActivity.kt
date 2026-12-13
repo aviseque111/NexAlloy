@@ -58,13 +58,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
@@ -89,6 +88,8 @@ import io.github.nexalloy.common.MODULE_BUILD_LABEL
 import io.github.nexalloy.common.NEXALLOY_PROJECT_URL
 import io.github.nexalloy.common.UpdateChecker
 import io.github.nexalloy.common.confirmNightlyDownload
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.system.exitProcess
 
 private data class LicenseEntry(val title: String, val summary: String, val url: String)
@@ -110,13 +111,15 @@ private val openSourceLicenses = listOf(
 )
 
 private data class AppRowModel(
-    val info: AppPatchInfo,
+    val packageName: String,
+    val appName: String,
     val installed: Boolean,
-    val inScope: Boolean,
     val versionName: String?,
     val icon: ImageBitmap?,
+    val builtIn: AppPatchInfo?,
+    val community: CommunityAppInfo?,
     val activePatches: Int,
-    val totalPatches: Int,
+    val builtInTotal: Int,
 )
 
 private enum class ModuleStatus {
@@ -192,9 +195,10 @@ class SettingsActivity : ComponentActivity(), SettingApplication.ServiceStateLis
                         }
                     },
                     onOpenUrl = ::openUrl,
-                    onOpenApp = ::openAppSettings,
-                    onOpenCommunityPatches = {
-                        startActivity(Intent(this, CommunityPatchesActivity::class.java))
+                    onOpenBuiltInPatches = ::openAppSettings,
+                    onOpenCommunityPatches = ::openCommunityPatches,
+                    onOpenCommunityPatchesForApp = { packageName ->
+                        openCommunityPatches(packageName)
                     },
                 )
             }
@@ -209,6 +213,10 @@ class SettingsActivity : ComponentActivity(), SettingApplication.ServiceStateLis
     override fun onResume() {
         super.onResume()
         updateDownload.resume()
+        mService?.let { service ->
+            // The scope can change while LSPosed is in front, so refresh it on every return.
+            runCatching { service.scope.toSet() }.getOrNull()?.let { enabledScope = it }
+        }
         refreshTick++
         val currentIntent = intent
         if (currentIntent.action == ACTION_CHECK_MODULE_UPDATE) {
@@ -312,11 +320,22 @@ class SettingsActivity : ComponentActivity(), SettingApplication.ServiceStateLis
     }
 
     private fun openAppSettings(appPatchInfo: AppPatchInfo) {
-        val inScope = enabledScope == null || appPatchInfo.packageName in enabledScope!!
+        val inScope = enabledScope?.contains(appPatchInfo.packageName) ?: true
         startActivity(
             Intent(this, AppPatchSettingsActivity::class.java).apply {
                 putExtra(AppPatchSettingsActivity.ARGUMENT_PACKAGE_NAME, appPatchInfo.packageName)
                 putExtra(AppPatchSettingsActivity.ARGUMENT_IN_SCOPE, inScope)
+            }
+        )
+    }
+
+    private fun openCommunityPatches(packageName: String? = null) {
+        startActivity(
+            Intent(this, CommunityPatchesActivity::class.java).apply {
+                packageName?.let { putExtra(CommunityPatchesActivity.EXTRA_PACKAGE_NAME, it) }
+                enabledScope?.let {
+                    putExtra(CommunityPatchesActivity.EXTRA_SCOPE_PACKAGES, it.toTypedArray())
+                }
             }
         )
     }
@@ -337,8 +356,9 @@ private fun SettingsHomeScreen(
     onCheckForUpdate: () -> Unit,
     onDownloadNightly: () -> Unit,
     onOpenUrl: (String) -> Unit,
-    onOpenApp: (AppPatchInfo) -> Unit,
+    onOpenBuiltInPatches: (AppPatchInfo) -> Unit,
     onOpenCommunityPatches: () -> Unit,
+    onOpenCommunityPatchesForApp: (String) -> Unit,
 ) {
     val context = LocalContext.current
     val moduleActivated = moduleStatus == ModuleStatus.Activated
@@ -347,12 +367,25 @@ private fun SettingsHomeScreen(
     var menuExpanded by remember { mutableStateOf(false) }
     var showModuleDetails by remember { mutableStateOf(false) }
 
-    val appRows = remember(service, moduleActivated, enabledScope, refreshTick) {
-        appPatchConfigurations.map { info ->
-            val pkgInfo = runCatching { context.packageManager.getPackageInfo(info.packageName, 0) }.getOrNull()
-            val installed = pkgInfo != null
-            val inScope = enabledScope == null || info.packageName in enabledScope
-            val icon = if (installed) loadAppIcon(context, info.packageName) else null
+    val communityIndex by produceState<CommunityIndex?>(initialValue = null) {
+        value = runCatching {
+            withContext(Dispatchers.IO) {
+                CommunityCatalogRepository.load(context.applicationContext)
+            }
+        }.getOrNull()
+    }
+
+    val installedApps = remember(service, moduleActivated, enabledScope, refreshTick, communityIndex) {
+        val rows = linkedMapOf<String, AppRowModel>()
+        val scope = enabledScope
+
+        appPatchConfigurations.forEach { info ->
+            val pkgInfo = runCatching {
+                context.packageManager.getPackageInfo(info.packageName, 0)
+            }.getOrNull() ?: return@forEach
+            // Strict scope filtering: only apps the user enabled in LSPosed belong in this list.
+            if (scope != null && info.packageName !in scope) return@forEach
+
             val userPatches = info.userPatches()
             val active = if (moduleActivated && service != null) {
                 runCatching {
@@ -362,25 +395,68 @@ private fun SettingsHomeScreen(
             } else {
                 0
             }
-            AppRowModel(
-                info = info,
-                installed = installed,
-                inScope = inScope,
-                versionName = pkgInfo?.versionName,
-                icon = icon,
+            rows[info.packageName] = AppRowModel(
+                packageName = info.packageName,
+                appName = info.appName,
+                installed = true,
+                versionName = pkgInfo.versionName,
+                icon = loadAppIcon(context, info.packageName),
+                builtIn = info,
+                community = null,
                 activePatches = active,
-                totalPatches = userPatches.size,
+                builtInTotal = userPatches.size,
+            )
+        }
+
+        communityIndex?.apps?.values?.forEach { app ->
+            if (scope != null && app.packageName !in scope) return@forEach
+            val existing = rows[app.packageName]
+            rows[app.packageName] = if (existing != null) {
+                existing.copy(community = app, versionName = existing.versionName ?: app.versionName)
+            } else {
+                AppRowModel(
+                    packageName = app.packageName,
+                    appName = app.name,
+                    installed = true,
+                    versionName = app.versionName,
+                    icon = loadAppIcon(context, app.packageName),
+                    builtIn = null,
+                    community = app,
+                    activePatches = 0,
+                    builtInTotal = 0,
+                )
+            }
+        }
+
+        rows.values.sortedWith(
+            compareByDescending<AppRowModel> { it.builtIn != null && it.community != null }
+                .thenBy { it.appName.lowercase() }
+        )
+    }
+
+    val uninstalledApps = remember {
+        appPatchConfigurations.mapNotNull { info ->
+            val installed = runCatching {
+                context.packageManager.getPackageInfo(info.packageName, 0)
+            }.isSuccess
+            if (installed) return@mapNotNull null
+            AppRowModel(
+                packageName = info.packageName,
+                appName = info.appName,
+                installed = false,
+                versionName = null,
+                icon = null,
+                builtIn = info,
+                community = null,
+                activePatches = 0,
+                builtInTotal = info.userPatches().size,
             )
         }
     }
-
-    val installedApps = remember(appRows) {
-        appRows.filter { it.installed }.sortedByDescending { it.inScope }
-    }
-    val uninstalledApps = remember(appRows) { appRows.filter { !it.installed } }
     var showUninstalled by remember(installedApps.isEmpty()) {
         mutableStateOf(installedApps.isEmpty())
     }
+    var chooserRow by remember { mutableStateOf<AppRowModel?>(null) }
 
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -480,12 +556,54 @@ private fun SettingsHomeScreen(
                         }
                     }
                     ModuleStatus.Activated -> {
+                        if (enabledScope != null) {
+                            item(key = "scope_hint") {
+                                Text(
+                                    text = stringResource(R.string.settings_scope_only_hint),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 4.dp),
+                                )
+                            }
+                        }
+
                         if (installedApps.isNotEmpty()) {
                             item(key = "installed_header") {
                                 SectionLabel(stringResource(R.string.settings_installed_apps))
                             }
-                            items(installedApps, key = { it.info.packageName }) { row ->
-                                AppCard(row = row, onClick = { onOpenApp(row.info) })
+                            items(installedApps, key = { it.packageName }) { row ->
+                                AppCard(
+                                    row = row,
+                                    onClick = {
+                                        val builtIn = row.builtIn
+                                        val community = row.community
+                                        when {
+                                            builtIn != null && community != null ->
+                                                chooserRow = row
+
+                                            builtIn != null ->
+                                                onOpenBuiltInPatches(builtIn)
+
+                                            community != null ->
+                                                onOpenCommunityPatchesForApp(row.packageName)
+                                        }
+                                    },
+                                )
+                            }
+                        } else if (enabledScope != null && communityIndex != null) {
+                            item(key = "scope_empty") {
+                                Surface(
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.settings_no_scoped_apps),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(16.dp),
+                                    )
+                                }
                             }
                         }
 
@@ -513,8 +631,13 @@ private fun SettingsHomeScreen(
                                 }
                             }
                             if (showUninstalled) {
-                                items(uninstalledApps, key = { it.info.packageName }) { row ->
-                                    AppCard(row = row, onClick = { onOpenApp(row.info) })
+                                items(uninstalledApps, key = { it.packageName }) { row ->
+                                    AppCard(
+                                        row = row,
+                                        onClick = {
+                                            row.builtIn?.let(onOpenBuiltInPatches)
+                                        },
+                                    )
                                 }
                             }
                         }
@@ -651,6 +774,38 @@ private fun SettingsHomeScreen(
             },
         )
     }
+
+    chooserRow?.let { row ->
+        AlertDialog(
+            onDismissRequest = { chooserRow = null },
+            title = { Text(stringResource(R.string.settings_patch_source_title)) },
+            text = {
+                Text(
+                    stringResource(R.string.settings_patch_source_message, row.appName)
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        chooserRow = null
+                        row.builtIn?.let(onOpenBuiltInPatches)
+                    },
+                ) {
+                    Text(stringResource(R.string.settings_builtin_patches))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        chooserRow = null
+                        onOpenCommunityPatchesForApp(row.packageName)
+                    },
+                ) {
+                    Text(stringResource(R.string.settings_community_patches))
+                }
+            },
+        )
+    }
 }
 
 @Composable
@@ -669,24 +824,15 @@ private fun AppCard(
     onClick: () -> Unit,
 ) {
     val notInstalledText = stringResource(R.string.settings_not_installed)
-    val notInScopeText = stringResource(R.string.settings_not_in_scope)
-    val activeText = if (row.totalPatches > 0) {
-        stringResource(R.string.settings_active_patches, row.activePatches, row.totalPatches)
+    val activeText = if (row.builtInTotal > 0) {
+        stringResource(R.string.settings_active_patches, row.activePatches, row.builtInTotal)
     } else {
         null
-    }
-    val muted = !row.inScope
-    val grayscaleFilter = remember {
-        ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
     }
 
     Surface(
         shape = RoundedCornerShape(18.dp),
-        color = if (muted) {
-            MaterialTheme.colorScheme.surfaceContainer
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerLow
-        },
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(18.dp))
@@ -701,7 +847,6 @@ private fun AppCard(
                 Image(
                     bitmap = row.icon,
                     contentDescription = null,
-                    colorFilter = if (muted) grayscaleFilter else null,
                     modifier = Modifier
                         .size(42.dp)
                         .clip(RoundedCornerShape(11.dp)),
@@ -715,7 +860,7 @@ private fun AppCard(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = row.info.appName.take(1).uppercase(),
+                        text = row.appName.take(1).uppercase(),
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSecondaryContainer,
                     )
@@ -726,20 +871,24 @@ private fun AppCard(
 
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = row.info.appName,
+                    text = row.appName,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                val communityMeta = row.community?.let {
+                    stringResource(R.string.community_app_meta, it.bundleCount, it.patchCount)
+                }
                 val subtitle = buildString {
                     if (row.versionName != null) append("v${row.versionName}") else append(notInstalledText)
-                    if (muted && row.installed) {
-                        append(" · ")
-                        append(notInScopeText)
-                    } else if (activeText != null) {
+                    if (activeText != null) {
                         append(" · ")
                         append(activeText)
+                    }
+                    if (communityMeta != null) {
+                        append(" · ")
+                        append(communityMeta)
                     }
                 }
                 Text(

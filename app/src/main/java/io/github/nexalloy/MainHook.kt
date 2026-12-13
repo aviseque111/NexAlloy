@@ -15,13 +15,9 @@ import io.github.nexalloy.morphe.resourceMappings
 class MainHook : XposedModule() {
     lateinit var param: PackageReadyParam
     lateinit var app: Application
-    var targetPackageName: String? = null
 
-    fun shouldHook(packageName: String): Boolean {
-        if (!appPatchesByPackage.containsKey(packageName)) return false
-        if (targetPackageName == null) targetPackageName = packageName
-        return targetPackageName == packageName
-    }
+    fun shouldHook(packageName: String): Boolean =
+        appPatchesByPackage.containsKey(packageName)
 
     override fun onModuleLoaded(param: XposedModuleInterface.ModuleLoadedParam) {
         modulePath = moduleApplicationInfo.sourceDir

@@ -3,7 +3,6 @@
 package io.github.nexalloy.activity
 
 import android.content.ActivityNotFoundException
-import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -26,6 +25,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -33,6 +33,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -41,6 +44,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -49,7 +53,9 @@ import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.TriStateCheckbox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -64,13 +70,10 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.google.gson.Gson
-import com.google.gson.JsonElement
-import com.google.gson.annotations.SerializedName
-import io.github.nexalloy.BuildConfig
 import io.github.nexalloy.R
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -78,81 +81,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
 import okhttp3.Request
-import java.io.File
-import java.util.concurrent.TimeUnit
-
-private const val COMMUNITY_CATALOG_URL = "https://morphe-patches.software/data/catalog.json"
-private const val COMMUNITY_CATALOG_CACHE = "community-catalog.json"
-private const val COMMUNITY_CATALOG_MAX_AGE_MS = 12 * 60 * 60 * 1000L
-private const val COMMUNITY_PROJECT_URL = "https://morphe-patches.software/"
-private const val MORPHE_SOURCE_URL = "https://morphe.software/add-source?github="
-private const val UNIVERSAL_PACKAGE = "__universal__"
-
-private val communityHttpClient = OkHttpClient.Builder()
-    .connectTimeout(20, TimeUnit.SECONDS)
-    .readTimeout(60, TimeUnit.SECONDS)
-    .build()
-
-data class CommunityCatalog(
-    @SerializedName("bundles") val bundles: List<CommunityBundle> = emptyList(),
-    @SerializedName("store") val store: Map<String, CommunityStoreApp> = emptyMap(),
-    @SerializedName("compatibilities") val compatibilities: List<JsonElement> = emptyList(),
-    @SerializedName("featured") val featured: List<String> = emptyList(),
-)
-
-data class CommunityBundle(
-    @SerializedName("source") val source: String = "github",
-    @SerializedName("repo") val repo: String = "",
-    @SerializedName("name") val name: String = "",
-    @SerializedName("author") val author: String? = null,
-    @SerializedName("patches") val patches: List<CommunityPatch> = emptyList(),
-    @SerializedName("avatarUrl") val avatarUrl: String? = null,
-    @SerializedName("deepLink") val deepLink: String? = null,
-    @SerializedName("patchCount") val patchCount: Int = 0,
-    @SerializedName("stars") val stars: Int = 0,
-    @SerializedName("updatedAt") val updatedAt: Long = 0,
-    @SerializedName("firstSeen") val firstSeen: Long = 0,
-    @SerializedName("hotRank") val hotRank: Int? = null,
-)
-
-data class CommunityPatch(
-    @SerializedName("name") val name: String = "",
-    @SerializedName("description") val description: String? = null,
-    @SerializedName("default") val default: Boolean = true,
-    @SerializedName("category") val category: String? = null,
-    @SerializedName("compatiblePackagesKey") val compatiblePackagesKey: Int? = null,
-    @SerializedName("compatiblePackages") val compatiblePackages: JsonElement? = null,
-)
-
-data class CommunityStoreApp(
-    @SerializedName("name") val name: String? = null,
-    @SerializedName("iconUrl") val iconUrl: String? = null,
-    @SerializedName("installs") val installs: Long = 0,
-    @SerializedName("category") val category: String? = null,
-)
-
-private data class CommunityGroup(
-    val bundle: CommunityBundle,
-    val patches: List<CommunityPatch>,
-    val order: Int,
-)
-
-private data class CommunityApp(
-    val packageName: String,
-    val name: String,
-    val versionName: String?,
-    val icon: ImageBitmap?,
-    val bundleCount: Int,
-    val patchCount: Int,
-    val installs: Long,
-)
-
-private data class CommunityCatalogState(
-    val groupsByPackage: Map<String, List<CommunityGroup>>,
-    val apps: List<CommunityApp>,
-)
 
 private enum class CommunitySort(val labelRes: Int) {
     Featured(R.string.community_sort_featured),
@@ -167,19 +96,28 @@ class CommunityPatchesActivity : ComponentActivity() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var loading by mutableStateOf(true)
     private var error by mutableStateOf<String?>(null)
-    private var catalogState by mutableStateOf<CommunityCatalogState?>(null)
+    private var catalogState by mutableStateOf<CommunityIndex?>(null)
+
+    companion object {
+        const val EXTRA_PACKAGE_NAME = "package_name_key"
+        const val EXTRA_SCOPE_PACKAGES = "scope_packages_key"
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
 
+        val initialPackage = intent.getStringExtra(EXTRA_PACKAGE_NAME)
+        val allowedPackages = intent.getStringArrayExtra(EXTRA_SCOPE_PACKAGES)?.toSet()
         setContent {
             NexAlloyTheme {
                 CommunityPatchesScreen(
                     loading = loading,
                     error = error,
                     catalogState = catalogState,
-                    onRetry = ::loadCatalog,
+                    initialPackage = initialPackage,
+                    allowedPackages = allowedPackages,
+                    onRetry = { loadCatalog(forceRefresh = true) },
                     onOpenUrl = ::openUrl,
                     onFinish = ::finish,
                 )
@@ -193,13 +131,15 @@ class CommunityPatchesActivity : ComponentActivity() {
         super.onDestroy()
     }
 
-    private fun loadCatalog() {
+    private fun loadCatalog(forceRefresh: Boolean = false) {
         if (loading && catalogState != null) return
         loading = true
         error = null
         scope.launch {
             val result = withContext(Dispatchers.IO) {
-                runCatching { loadCommunityCatalog(this@CommunityPatchesActivity) }
+                runCatching {
+                    CommunityCatalogRepository.load(this@CommunityPatchesActivity, forceRefresh)
+                }
             }
             loading = false
             result.onSuccess { catalogState = it }
@@ -217,139 +157,6 @@ class CommunityPatchesActivity : ComponentActivity() {
         }
     }
 }
-
-private fun loadCommunityCatalog(context: Context): CommunityCatalogState {
-    val cache = File(context.cacheDir, COMMUNITY_CATALOG_CACHE)
-    val freshCache = cache.isFile && System.currentTimeMillis() - cache.lastModified() < COMMUNITY_CATALOG_MAX_AGE_MS
-
-    val json = if (freshCache) {
-        runCatching { cache.readText() }.getOrNull()
-    } else {
-        null
-    } ?: fetchCommunityCatalog().also { fetched ->
-        runCatching {
-            val temp = File(cache.parentFile, "$COMMUNITY_CATALOG_CACHE.part")
-            temp.writeText(fetched)
-            if (!temp.renameTo(cache)) {
-                cache.writeText(fetched)
-                temp.delete()
-            }
-        }
-    }
-
-    val catalog = runCatching { Gson().fromJson(json, CommunityCatalog::class.java) }
-        .getOrElse {
-            // A truncated cache should never make the feature unusable.
-            cache.delete()
-            throw it
-        }
-    if (catalog.bundles.isEmpty()) error("The community catalog is empty")
-
-    val packageCache = HashMap<Int, Set<String>>()
-    fun packagesForKey(key: Int): Set<String> = packageCache.getOrPut(key) {
-        val element = catalog.compatibilities.getOrNull(key) ?: return@getOrPut emptySet()
-        when {
-            element.isJsonArray -> element.asJsonArray.mapNotNull { item ->
-                item.takeIf { it.isJsonObject }
-                    ?.asJsonObject
-                    ?.get("packageName")
-                    ?.takeIf { it.isJsonPrimitive }
-                    ?.asString
-            }.toSet()
-
-            element.isJsonObject -> element.asJsonObject.keySet()
-                .filter { it.contains('.') }
-                .toSet()
-
-            else -> emptySet()
-        }
-    }
-
-    fun CommunityPatch.targetPackages(): Set<String> {
-        val packages = linkedSetOf<String>()
-        compatiblePackagesKey?.let { packages += packagesForKey(it) }
-        compatiblePackages?.let { packages += it.packageNames() }
-        return packages
-    }
-
-    val groupsByPackage = mutableMapOf<String, MutableList<CommunityGroup>>()
-    catalog.bundles.forEachIndexed { order, bundle ->
-        val patchesByPackage = mutableMapOf<String, MutableList<CommunityPatch>>()
-        bundle.patches.forEach { patch ->
-            patch.targetPackages()
-                .asSequence()
-                .filter { it.isNotBlank() && it != UNIVERSAL_PACKAGE }
-                .forEach { pkg ->
-                    patchesByPackage.getOrPut(pkg) { mutableListOf() }.add(patch)
-                }
-        }
-        patchesByPackage.forEach { (pkg, patches) ->
-            val uniquePatches = patches.distinctBy { it.name }
-            if (uniquePatches.isNotEmpty()) {
-                groupsByPackage.getOrPut(pkg) { mutableListOf() }
-                    .add(CommunityGroup(bundle, uniquePatches, order))
-            }
-        }
-    }
-
-    val packageManager = context.packageManager
-    val apps = groupsByPackage.mapNotNull { (pkg, groups) ->
-        val packageInfo = runCatching { packageManager.getPackageInfo(pkg, 0) }.getOrNull()
-            ?: return@mapNotNull null
-        val store = catalog.store[pkg]
-        val label = store?.name?.let(::unescapeHtml)
-            ?: packageInfo.applicationInfo?.let { info ->
-                runCatching { packageManager.getApplicationLabel(info).toString() }.getOrNull()
-            }
-            ?: pkg
-        CommunityApp(
-            packageName = pkg,
-            name = label,
-            versionName = packageInfo.versionName,
-            icon = loadAppIcon(context, pkg),
-            bundleCount = groups.size,
-            patchCount = groups.sumOf { it.patches.size },
-            installs = store?.installs ?: 0,
-        )
-    }.sortedWith(compareByDescending<CommunityApp> { it.bundleCount }.thenBy { it.name.lowercase() })
-
-    return CommunityCatalogState(groupsByPackage, apps)
-}
-
-private fun fetchCommunityCatalog(): String {
-    val request = Request.Builder()
-        .url(COMMUNITY_CATALOG_URL)
-        .header("User-Agent", "NexAlloy/${BuildConfig.VERSION_NAME} (${BuildConfig.COMMIT_HASH})")
-        .build()
-    communityHttpClient.newCall(request).execute().use { response ->
-        if (!response.isSuccessful) error("HTTP ${response.code}")
-        val body = response.body ?: error("Empty community catalog response")
-        return body.string().takeIf { it.isNotBlank() } ?: error("Empty community catalog response")
-    }
-}
-
-private fun JsonElement.packageNames(): Set<String> = when {
-    isJsonNull -> emptySet()
-    isJsonPrimitive -> setOf(asString)
-    isJsonArray -> asJsonArray.mapNotNull { item ->
-        when {
-            item.isJsonPrimitive -> item.asString
-            item.isJsonObject -> item.asJsonObject.get("packageName")?.asString
-                ?: item.asJsonObject.get("pkg")?.asString
-            else -> null
-        }
-    }.toSet()
-
-    isJsonObject -> asJsonObject.keySet().filter { it.contains('.') }.toSet()
-    else -> emptySet()
-}
-
-private fun unescapeHtml(value: String): String =
-    value.replace("&amp;", "&")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
 
 private fun List<CommunityGroup>.sortedFor(sort: CommunitySort): List<CommunityGroup> {
     return when (sort) {
@@ -380,16 +187,96 @@ private fun List<CommunityGroup>.sortedFor(sort: CommunitySort): List<CommunityG
 private fun CommunityPatchesScreen(
     loading: Boolean,
     error: String?,
-    catalogState: CommunityCatalogState?,
+    catalogState: CommunityIndex?,
+    initialPackage: String?,
+    allowedPackages: Set<String>?,
     onRetry: () -> Unit,
     onOpenUrl: (String) -> Unit,
     onFinish: () -> Unit,
 ) {
+    val context = LocalContext.current
     var selectedPackage by rememberSaveable { mutableStateOf<String?>(null) }
-    val selectedApp = catalogState?.apps?.find { it.packageName == selectedPackage }
+    var selection by remember { mutableStateOf<Map<String, Set<String>>>(emptyMap()) }
+    var showMorpheRequired by remember { mutableStateOf(false) }
+
+    val availableApps = remember(catalogState, allowedPackages) {
+        val apps = catalogState?.apps.orEmpty()
+        if (allowedPackages == null) apps else apps.filterKeys { it in allowedPackages }
+    }
+
+    LaunchedEffect(availableApps, initialPackage) {
+        if (selectedPackage == null &&
+            initialPackage != null &&
+            availableApps.containsKey(initialPackage)
+        ) {
+            selectedPackage = initialPackage
+        }
+    }
+    LaunchedEffect(selectedPackage) {
+        selection = selectedPackage?.let { CommunitySelectionStore.read(context, it) } ?: emptyMap()
+    }
+
+    val selectedApp = selectedPackage?.let { availableApps[it] }
+    val groups = selectedApp?.let { catalogState?.groupsByPackage?.get(it.packageName) }.orEmpty()
+    val selectedCount = selection.values.sumOf { it.size }
 
     BackHandler(enabled = selectedPackage != null) {
         selectedPackage = null
+    }
+
+    fun applySelection() {
+        val app = selectedApp ?: return
+        val selectedGroups = groups.filter { selection[it.key]?.isNotEmpty() == true }
+        if (selectedGroups.isEmpty()) {
+            Toast.makeText(context, R.string.community_no_selection, Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        CommunitySelectionStore.write(context, app.packageName, selection)
+        if (!isMorpheManagerInstalled(context)) {
+            showMorpheRequired = true
+            return
+        }
+
+        // Morphe accepts one add-source link per launch. Open the first selected bundle and tell
+        // the user when the rest have to be added from the group cards.
+        val first = selectedGroups.first()
+        val started = runCatching {
+            context.startActivity(morpheSourceIntent(context, first.bundle, app))
+            true
+        }.getOrDefault(false)
+
+        if (started) {
+            val message = if (selectedGroups.size == 1) {
+                R.string.community_handoff_started
+            } else {
+                R.string.community_multi_handoff
+            }
+            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+        } else {
+            showMorpheRequired = true
+        }
+    }
+
+    fun reapplyWithMorphe() {
+        val app = selectedApp ?: return
+        if (!isMorpheManagerInstalled(context)) {
+            showMorpheRequired = true
+            return
+        }
+        val started = runCatching {
+            context.startActivity(morpheBatchPatchIntent(app.packageName))
+            true
+        }.getOrDefault(false)
+        Toast.makeText(
+            context,
+            if (started) {
+                context.getString(R.string.community_reapply_started, app.name)
+            } else {
+                context.getString(R.string.community_reapply_unavailable)
+            },
+            Toast.LENGTH_LONG,
+        ).show()
     }
 
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
@@ -432,6 +319,74 @@ private fun CommunityPatchesScreen(
                 scrollBehavior = scrollBehavior,
             )
         },
+        bottomBar = {
+            if (selectedApp != null) {
+                Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
+                    Column(
+                        modifier = Modifier
+                            .navigationBarsPadding()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = stringResource(
+                                    R.string.community_selected_count,
+                                    selectedCount,
+                                    groups.sumOf { it.patches.size },
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(onClick = {
+                                selection = groups.mapNotNull { group ->
+                                    val names = group.patches
+                                        .filter { it.default }
+                                        .mapTo(linkedSetOf()) { it.name }
+                                    if (names.isEmpty()) null else group.key to names
+                                }.toMap()
+                                CommunitySelectionStore.write(
+                                    context,
+                                    selectedApp.packageName,
+                                    selection,
+                                )
+                            }) {
+                                Text(stringResource(R.string.community_recommended))
+                            }
+                            TextButton(onClick = {
+                                selection = emptyMap()
+                                CommunitySelectionStore.clear(context, selectedApp.packageName)
+                            }) {
+                                Text(stringResource(R.string.community_clear))
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = { reapplyWithMorphe() },
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.community_reapply),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Button(
+                                onClick = { applySelection() },
+                                enabled = selectedCount > 0,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.community_update_patches),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
     ) { padding ->
         when {
             loading && catalogState == null -> LoadingContent(Modifier.padding(padding))
@@ -443,18 +398,67 @@ private fun CommunityPatchesScreen(
 
             selectedApp != null -> CommunityGroupsContent(
                 app = selectedApp,
-                groups = catalogState?.groupsByPackage?.get(selectedApp.packageName).orEmpty(),
+                groups = groups,
+                selection = selection,
                 modifier = Modifier.padding(padding),
+                onToggleGroup = { group, checked ->
+                    selection = selection.toMutableMap().apply {
+                        if (checked) {
+                            put(group.key, group.patches.mapTo(linkedSetOf()) { it.name })
+                        } else {
+                            remove(group.key)
+                        }
+                    }
+                    CommunitySelectionStore.write(context, selectedApp.packageName, selection)
+                },
+                onTogglePatch = { group, patch, checked ->
+                    val current = selection[group.key].orEmpty().toMutableSet()
+                    if (checked) current.add(patch.name) else current.remove(patch.name)
+                    selection = selection.toMutableMap().apply {
+                        if (current.isEmpty()) remove(group.key) else put(group.key, current)
+                    }
+                    CommunitySelectionStore.write(context, selectedApp.packageName, selection)
+                },
                 onOpenUrl = onOpenUrl,
             )
 
             else -> CommunityAppsContent(
-                apps = catalogState?.apps.orEmpty(),
+                apps = availableApps.values.toList(),
                 loading = loading,
                 modifier = Modifier.padding(padding),
                 onSelect = { selectedPackage = it.packageName },
             )
         }
+    }
+
+    if (showMorpheRequired) {
+        AlertDialog(
+            onDismissRequest = { showMorpheRequired = false },
+            title = { Text(stringResource(R.string.community_morphe_required_title)) },
+            text = {
+                Text(
+                    stringResource(
+                        R.string.community_morphe_required_message,
+                        selectedApp?.name ?: stringResource(R.string.community_title),
+                    )
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showMorpheRequired = false
+                        onOpenUrl(MORPHE_MANAGER_RELEASES_URL)
+                    },
+                ) {
+                    Text(stringResource(R.string.community_install_morphe))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showMorpheRequired = false }) {
+                    Text(stringResource(R.string.settings_close))
+                }
+            },
+        )
     }
 }
 
@@ -508,15 +512,21 @@ private fun ErrorContent(
 
 @Composable
 private fun CommunityAppsContent(
-    apps: List<CommunityApp>,
+    apps: List<CommunityAppInfo>,
     loading: Boolean,
     modifier: Modifier = Modifier,
-    onSelect: (CommunityApp) -> Unit,
+    onSelect: (CommunityAppInfo) -> Unit,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
-    val filteredApps = remember(apps, query) {
+    val sortedApps = remember(apps) {
+        apps.sortedWith(
+            compareByDescending<CommunityAppInfo> { it.bundleCount }
+                .thenBy { it.name.lowercase() }
+        )
+    }
+    val filteredApps = remember(sortedApps, query) {
         val value = query.trim()
-        if (value.isEmpty()) apps else apps.filter {
+        if (value.isEmpty()) sortedApps else sortedApps.filter {
             it.name.contains(value, ignoreCase = true) ||
                 it.packageName.contains(value, ignoreCase = true)
         }
@@ -598,7 +608,7 @@ private fun CommunityAppsContent(
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Text(
-                        text = if (apps.isEmpty()) {
+                        text = if (sortedApps.isEmpty()) {
                             stringResource(R.string.community_no_apps)
                         } else {
                             stringResource(R.string.community_no_matching_apps)
@@ -621,7 +631,9 @@ private fun CommunityAppsContent(
 }
 
 @Composable
-private fun CommunityAppRow(app: CommunityApp, onClick: () -> Unit) {
+private fun CommunityAppRow(app: CommunityAppInfo, onClick: () -> Unit) {
+    val context = LocalContext.current
+    val icon = remember(app.packageName) { loadAppIcon(context, app.packageName) }
     val appMeta = stringResource(
         R.string.community_app_meta,
         app.bundleCount,
@@ -639,7 +651,7 @@ private fun CommunityAppRow(app: CommunityApp, onClick: () -> Unit) {
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            AppIcon(icon = app.icon, name = app.name)
+            AppIcon(icon = icon, name = app.name)
             Spacer(Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -671,11 +683,16 @@ private fun CommunityAppRow(app: CommunityApp, onClick: () -> Unit) {
 
 @Composable
 private fun CommunityGroupsContent(
-    app: CommunityApp,
+    app: CommunityAppInfo,
     groups: List<CommunityGroup>,
+    selection: Map<String, Set<String>>,
     modifier: Modifier = Modifier,
+    onToggleGroup: (CommunityGroup, Boolean) -> Unit,
+    onTogglePatch: (CommunityGroup, CommunityPatch, Boolean) -> Unit,
     onOpenUrl: (String) -> Unit,
 ) {
+    val context = LocalContext.current
+    val icon = remember(app.packageName) { loadAppIcon(context, app.packageName) }
     var sort by rememberSaveable(app.packageName) { mutableStateOf(CommunitySort.Featured) }
     var sortExpanded by remember { mutableStateOf(false) }
     val sortedGroups = remember(groups, sort) { groups.sortedFor(sort) }
@@ -700,7 +717,7 @@ private fun CommunityGroupsContent(
                     modifier = Modifier.padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    AppIcon(icon = app.icon, name = app.name, size = 52)
+                    AppIcon(icon = icon, name = app.name, size = 52)
                     Spacer(Modifier.width(14.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
@@ -791,6 +808,9 @@ private fun CommunityGroupsContent(
                 group = group,
                 appName = app.name,
                 isFeatured = sort == CommunitySort.Featured && sortedGroups.indexOf(group) < 3,
+                selection = selection[group.key].orEmpty(),
+                onToggleGroup = { checked -> onToggleGroup(group, checked) },
+                onTogglePatch = { patch, checked -> onTogglePatch(group, patch, checked) },
                 onOpenUrl = onOpenUrl,
             )
         }
@@ -815,9 +835,17 @@ private fun CommunityBundleCard(
     group: CommunityGroup,
     appName: String,
     isFeatured: Boolean,
+    selection: Set<String>,
+    onToggleGroup: (Boolean) -> Unit,
+    onTogglePatch: (CommunityPatch, Boolean) -> Unit,
     onOpenUrl: (String) -> Unit,
 ) {
     val bundle = group.bundle
+    val groupState = when {
+        selection.isEmpty() -> ToggleableState.Off
+        selection.size == group.patches.size -> ToggleableState.On
+        else -> ToggleableState.Indeterminate
+    }
     var expanded by rememberSaveable(bundle.repo) { mutableStateOf(false) }
     var showAllPatches by rememberSaveable(bundle.repo) { mutableStateOf(false) }
     val visiblePatches = if (expanded) {
@@ -914,6 +942,10 @@ private fun CommunityBundleCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+                TriStateCheckbox(
+                    state = groupState,
+                    onClick = { onToggleGroup(selection.size != group.patches.size) },
+                )
                 Icon(
                     imageVector = if (expanded) NexIcons.ExpandLess else NexIcons.ExpandMore,
                     contentDescription = null,
@@ -924,18 +956,31 @@ private fun CommunityBundleCard(
             if (expanded && visiblePatches.isNotEmpty()) {
                 HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
                 visiblePatches.forEach { patch ->
-                    Column(modifier = Modifier.padding(vertical = 4.dp)) {
-                        Text(
-                            text = patch.name,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium,
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onTogglePatch(patch, patch.name !in selection) }
+                            .padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(
+                            checked = patch.name in selection,
+                            onCheckedChange = { checked -> onTogglePatch(patch, checked) },
                         )
-                        patch.description?.takeIf { it.isNotBlank() }?.let { description ->
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = description,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                text = patch.name,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
                             )
+                            patch.description?.takeIf { it.isNotBlank() }?.let { description ->
+                                Text(
+                                    text = description,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
                 }
