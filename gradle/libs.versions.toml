@@ -21,6 +21,7 @@ protoc = "4.37.0"
 collections4 = "4.6.0"
 lang3 = "3.20.0"
 hiddenapibypass = "6.1"
+morphe-patcher = "2.9.0"
 
 
 [libraries]
@@ -44,6 +45,7 @@ androidx-javascriptengine = { module = "androidx.javascriptengine:javascriptengi
 collections4 = { module = "org.apache.commons:commons-collections4", version.ref = "collections4" }
 lang3 = { module = "org.apache.commons:commons-lang3", version.ref = "lang3" }
 hiddenapibypass = { module = "org.lsposed.hiddenapibypass:hiddenapibypass", version.ref = "hiddenapibypass" }
+morphe-patcher = { module = "io.github.morpheapp:morphe-patcher", version.ref = "morphe-patcher" }
 compose-bom = { group = "androidx.compose", name = "compose-bom", version.ref = "compose-bom" }
 compose-ui = { group = "androidx.compose.ui", name = "ui" }
 compose-foundation = { group = "androidx.compose.foundation", name = "foundation" }

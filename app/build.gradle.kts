@@ -206,6 +206,7 @@ dependencies {
     implementation("io.github.fastfilter.fastfilter_java:fastfilter:1.0.5")
     implementation(libs.lang3)
     implementation(libs.hiddenapibypass)
+    implementation(libs.morphe.patcher)
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
     implementation(libs.compose.foundation)

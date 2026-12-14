@@ -1,9 +1,7 @@
 package io.github.nexalloy.activity
 
 import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import com.google.gson.Gson
 import com.google.gson.JsonElement
 import com.google.gson.JsonParser
@@ -18,10 +16,6 @@ import java.util.concurrent.TimeUnit
 
 internal const val COMMUNITY_CATALOG_URL = "https://morphe-patches.software/data/catalog.json"
 internal const val COMMUNITY_PROJECT_URL = "https://morphe-patches.software/"
-internal const val MORPHE_SOURCE_URL = "https://morphe.software/add-source?github="
-internal const val MORPHE_MANAGER_PACKAGE = "app.morphe.manager"
-internal const val MORPHE_MANAGER_RELEASES_URL =
-    "https://github.com/MorpheApp/morphe-manager/releases/latest"
 
 private const val COMMUNITY_CATALOG_CACHE = "community-catalog.json"
 private const val COMMUNITY_CATALOG_MAX_AGE_MS = 12 * 60 * 60 * 1000L
@@ -111,22 +105,38 @@ internal object CommunityCatalogRepository {
         synchronized(lock) {
             val now = System.currentTimeMillis()
             cached?.let { index ->
-                if (!forceRefresh && now - cachedAt < COMMUNITY_CATALOG_MAX_AGE_MS) return@withContext index
+                if (!forceRefresh && now - cachedAt < COMMUNITY_CATALOG_MAX_AGE_MS) {
+                    // The catalog does not change, but installed apps do. Rebuilding the index
+                    // keeps "Installed apps" current without downloading the catalog again.
+                    val refreshed = buildIndex(context, index.catalog)
+                    cached = refreshed
+                    return@withContext refreshed
+                }
             }
 
             val cache = File(context.cacheDir, COMMUNITY_CATALOG_CACHE)
             val freshCache = !forceRefresh && cache.isFile &&
                 now - cache.lastModified() < COMMUNITY_CATALOG_MAX_AGE_MS
             val cachedJson = if (freshCache) runCatching { cache.readText() }.getOrNull() else null
-            val json = cachedJson ?: fetchCommunityCatalog().also { fetched ->
-                runCatching {
-                    val temp = File(cache.parentFile, "$COMMUNITY_CATALOG_CACHE.part")
-                    temp.writeText(fetched)
-                    if (!temp.renameTo(cache)) {
-                        cache.writeText(fetched)
-                        temp.delete()
+            val json = cachedJson ?: try {
+                fetchCommunityCatalog().also { fetched ->
+                    runCatching {
+                        val temp = File(cache.parentFile, "$COMMUNITY_CATALOG_CACHE.part")
+                        temp.writeText(fetched)
+                        if (!temp.renameTo(cache)) {
+                            cache.writeText(fetched)
+                            temp.delete()
+                        }
                     }
                 }
+            } catch (error: Exception) {
+                // Applying a saved selection again must not need the catalog to be reachable.
+                val stale = if (cache.isFile) {
+                    runCatching { cache.readText() }.getOrNull()?.takeIf { it.isNotBlank() }
+                } else {
+                    null
+                }
+                stale ?: throw error
             }
 
             val catalog = runCatching { gson.fromJson(json, CommunityCatalog::class.java) }
@@ -292,30 +302,9 @@ internal object CommunitySelectionStore {
         read(context, packageName).values.sumOf { it.size }
 }
 
-internal fun isMorpheManagerInstalled(context: Context): Boolean =
-    runCatching { context.packageManager.getPackageInfo(MORPHE_MANAGER_PACKAGE, 0) }.isSuccess
-
-internal fun morpheSourceIntent(
-    context: Context,
-    bundle: CommunityBundle,
-    app: CommunityAppInfo,
-): Intent {
-    val raw = bundle.deepLink?.takeIf { it.isNotBlank() } ?: "$MORPHE_SOURCE_URL${bundle.repo}"
-    val uri = Uri.parse(raw).buildUpon()
-        .appendQueryParameter("app", app.packageName)
-        .appendQueryParameter("appName", app.name)
-        .build()
-    return Intent(Intent.ACTION_VIEW, uri)
-        .setPackage(MORPHE_MANAGER_PACKAGE)
-        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+/** The web page of the repository a bundle is released from. */
+internal fun communityBundleUrl(bundle: CommunityBundle): String = when (bundle.source.lowercase()) {
+    "gitlab" -> "https://gitlab.com/${bundle.repo}"
+    "codeberg" -> "https://codeberg.org/${bundle.repo}"
+    else -> "https://github.com/${bundle.repo}"
 }
-
-/**
- * Asks Morphe Manager's batch queue to re-patch [packageName]. Morphe re-applies its own saved
- * selection, so this is the path that still works after a reboot or a temporary-root loss.
- */
-internal fun morpheBatchPatchIntent(packageName: String): Intent =
-    Intent("app.morphe.manager.action.BATCH_PATCH")
-        .setPackage(MORPHE_MANAGER_PACKAGE)
-        .putExtra("packages", arrayOf(packageName))
-        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

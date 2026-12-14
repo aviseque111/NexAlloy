@@ -6,6 +6,10 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission
         android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />
@@ -30,6 +34,7 @@
         android:supportsRtl="true"
         android:theme="@style/MainTheme"
         android:description="@string/app_description"
+        android:largeHeap="true"
         tools:targetApi="31">
 
         <activity-alias
@@ -77,6 +82,15 @@
             android:parentActivityName=".activity.SettingsActivity"
             android:theme="@style/SettingsTheme"
             android:windowSoftInputMode="adjustResize" />
+
+        <service
+            android:name=".activity.CommunityPatchService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Applies community patch bundles to installed apps" />
+        </service>
 
         <activity
             android:name=".activity.CommunityPatchesActivity"

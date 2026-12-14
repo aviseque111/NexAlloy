@@ -320,7 +320,7 @@ class SettingsActivity : ComponentActivity(), SettingApplication.ServiceStateLis
     }
 
     private fun openAppSettings(appPatchInfo: AppPatchInfo) {
-        val inScope = enabledScope?.contains(appPatchInfo.packageName) ?: true
+        val inScope = enabledScope?.contains(appPatchInfo.packageName) ?: false
         startActivity(
             Intent(this, AppPatchSettingsActivity::class.java).apply {
                 putExtra(AppPatchSettingsActivity.ARGUMENT_PACKAGE_NAME, appPatchInfo.packageName)
@@ -367,7 +367,7 @@ private fun SettingsHomeScreen(
     var menuExpanded by remember { mutableStateOf(false) }
     var showModuleDetails by remember { mutableStateOf(false) }
 
-    val communityIndex by produceState<CommunityIndex?>(initialValue = null) {
+    val communityIndex by produceState<CommunityIndex?>(null, refreshTick) {
         value = runCatching {
             withContext(Dispatchers.IO) {
                 CommunityCatalogRepository.load(context.applicationContext)
@@ -376,15 +376,17 @@ private fun SettingsHomeScreen(
     }
 
     val installedApps = remember(service, moduleActivated, enabledScope, refreshTick, communityIndex) {
+        // Without a readable scope nothing is known to be enabled, so listing every app would
+        // show apps whose patches cannot run. The active module always exposes its scope.
+        val scope = enabledScope ?: return@remember emptyList()
         val rows = linkedMapOf<String, AppRowModel>()
-        val scope = enabledScope
 
         appPatchConfigurations.forEach { info ->
             val pkgInfo = runCatching {
                 context.packageManager.getPackageInfo(info.packageName, 0)
             }.getOrNull() ?: return@forEach
             // Strict scope filtering: only apps the user enabled in LSPosed belong in this list.
-            if (scope != null && info.packageName !in scope) return@forEach
+            if (info.packageName !in scope) return@forEach
 
             val userPatches = info.userPatches()
             val active = if (moduleActivated && service != null) {
@@ -409,7 +411,7 @@ private fun SettingsHomeScreen(
         }
 
         communityIndex?.apps?.values?.forEach { app ->
-            if (scope != null && app.packageName !in scope) return@forEach
+            if (app.packageName !in scope) return@forEach
             val existing = rows[app.packageName]
             rows[app.packageName] = if (existing != null) {
                 existing.copy(community = app, versionName = existing.versionName ?: app.versionName)
@@ -590,7 +592,22 @@ private fun SettingsHomeScreen(
                                     },
                                 )
                             }
-                        } else if (enabledScope != null && communityIndex != null) {
+                        } else if (enabledScope == null) {
+                            item(key = "scope_unavailable") {
+                                Surface(
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.settings_scope_unavailable),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(16.dp),
+                                    )
+                                }
+                            }
+                        } else if (communityIndex != null) {
                             item(key = "scope_empty") {
                                 Surface(
                                     shape = RoundedCornerShape(18.dp),

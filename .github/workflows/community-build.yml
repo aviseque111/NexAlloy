@@ -77,4 +77,4 @@ jobs:
           cp app/build/outputs/apk/release/app-release.apk "$APK"
           gh release create "$TAG" "$APK" \
             --title "NexAlloy community build $TAG" \
-            --notes "Dynamic LSPosed scope, scope-filtered app list, per-app community patch selection with persistence, and Morphe reapply handoff. Built from ${GITHUB_SHA:0:7}."
+            --notes "Dynamic LSPosed scope, scope-filtered app list, persistent per-app community patch selection, and embedded on-device Morphe patching with a signed root mount. Built from ${GITHUB_SHA:0:7}."

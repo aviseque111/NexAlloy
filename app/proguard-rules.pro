@@ -6,6 +6,13 @@
 #   http://developer.android.com/guide/developing/tools/proguard.html
 
 -optimizations
+
+# Community patch bundles are dex files loaded at runtime. R8 cannot see the classes they
+# reference, so class and member names have to stay as they were compiled, exactly as Morphe
+# Manager's own build keeps them.
+-dontobfuscate
+-dontoptimize
+
 # If your project uses WebView with JS, uncomment the following
 # and specify the fully qualified class name to the JavaScript interface
 # class:
@@ -38,6 +45,49 @@
 }
 
 #
+# Community patch bundles are dex files loaded at runtime and compiled against these APIs.
+# Their class and member names have to survive R8 unchanged, and so does the Kotlin runtime they
+# call into, as R8 cannot see the references inside a downloaded bundle.
+-keep class app.morphe.patcher.** { *; }
+-keep class com.android.tools.smali.** { *; }
+-keep class kotlin.** { *; }
+# Patch bundles read their settings as JSON through the app's Gson.
+-keep class com.google.gson.** { *; }
+# Community bundles have been seen using these HTTP and flow types at patch time.
+-keep class okhttp3.HttpUrl { *; }
+-keep class okhttp3.HttpUrl$Companion { *; }
+-keep class okhttp3.ResponseBody { *; }
+-keep class kotlinx.coroutines.flow.** { *; }
+
+# The patcher signs the patched APK in this process. BouncyCastle's provider registers most of
+# its algorithms by class name, which R8 cannot see, so shrinking them would break signing.
+-keep class org.bouncycastle.** { *; }
+-keep class com.android.apksig.** { *; }
+-keepnames class com.android.apksig.internal.** { *; }
+-keepclassmembers class com.android.apksig.internal.** {
+    <init>();
+    <fields>;
+}
+-keepnames class org.xmlpull.** { *; }
+-dontwarn android.content.res.**
+-dontwarn android.annotation.**
+-dontwarn dalvik.system.**
+-dontwarn com.google.j2objc.annotations.*
+-dontwarn com.google.errorprone.annotations.**
+-dontwarn java.awt.**
+-dontwarn javax.**
+-dontwarn java.lang.management.**
+-dontwarn org.slf4j.**
+# The kept crypto classes have optional providers this app never loads.
+-dontwarn org.bouncycastle.**
+-dontwarn com.android.apksig.**
+# Optional annotations and code generators of the kept patcher toolchain.
+-dontwarn com.google.auto.**
+-dontwarn org.antlr.tool.**
+-dontwarn org.antlr.codegen.**
+-dontwarn java.lang.invoke.VarHandle
+-dontwarn java.lang.invoke.MethodHandle
+
 -dontwarn io.github.libxposed.annotation.**
 -adaptresourcefilecontents META-INF/xposed/java_init.list
 -keep,allowoptimization,allowobfuscation public class * extends io.github.libxposed.api.XposedModule {

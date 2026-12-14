@@ -3,6 +3,7 @@
 package io.github.nexalloy.activity
 
 import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -56,6 +57,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.TriStateCheckbox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -197,11 +199,17 @@ private fun CommunityPatchesScreen(
     val context = LocalContext.current
     var selectedPackage by rememberSaveable { mutableStateOf<String?>(null) }
     var selection by remember { mutableStateOf<Map<String, Set<String>>>(emptyMap()) }
-    var showMorpheRequired by remember { mutableStateOf(false) }
+    val patchState by CommunityPatchController.state.collectAsState()
+    var showProgressDialog by remember { mutableStateOf(true) }
+
+    LaunchedEffect(patchState.running) {
+        if (patchState.running) showProgressDialog = true
+    }
 
     val availableApps = remember(catalogState, allowedPackages) {
         val apps = catalogState?.apps.orEmpty()
-        if (allowedPackages == null) apps else apps.filterKeys { it in allowedPackages }
+        // Without a scope snapshot no app is known to be enabled, as its patches could not run.
+        if (allowedPackages == null) emptyMap() else apps.filterKeys { it in allowedPackages }
     }
 
     LaunchedEffect(availableApps, initialPackage) {
@@ -232,51 +240,10 @@ private fun CommunityPatchesScreen(
             return
         }
 
+        // Saved before the run starts, so a failed or interrupted patch can be repeated later.
         CommunitySelectionStore.write(context, app.packageName, selection)
-        if (!isMorpheManagerInstalled(context)) {
-            showMorpheRequired = true
-            return
-        }
-
-        // Morphe accepts one add-source link per launch. Open the first selected bundle and tell
-        // the user when the rest have to be added from the group cards.
-        val first = selectedGroups.first()
-        val started = runCatching {
-            context.startActivity(morpheSourceIntent(context, first.bundle, app))
-            true
-        }.getOrDefault(false)
-
-        if (started) {
-            val message = if (selectedGroups.size == 1) {
-                R.string.community_handoff_started
-            } else {
-                R.string.community_multi_handoff
-            }
-            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
-        } else {
-            showMorpheRequired = true
-        }
-    }
-
-    fun reapplyWithMorphe() {
-        val app = selectedApp ?: return
-        if (!isMorpheManagerInstalled(context)) {
-            showMorpheRequired = true
-            return
-        }
-        val started = runCatching {
-            context.startActivity(morpheBatchPatchIntent(app.packageName))
-            true
-        }.getOrDefault(false)
-        Toast.makeText(
-            context,
-            if (started) {
-                context.getString(R.string.community_reapply_started, app.name)
-            } else {
-                context.getString(R.string.community_reapply_unavailable)
-            },
-            Toast.LENGTH_LONG,
-        ).show()
+        CommunityPatchController.clearResult()
+        CommunityPatchService.start(context, app.packageName, app.name)
     }
 
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
@@ -362,7 +329,8 @@ private fun CommunityPatchesScreen(
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(
-                                onClick = { reapplyWithMorphe() },
+                                onClick = { applySelection() },
+                                enabled = !patchState.running && selectedCount > 0,
                                 modifier = Modifier.weight(1f),
                             ) {
                                 Text(
@@ -373,7 +341,7 @@ private fun CommunityPatchesScreen(
                             }
                             Button(
                                 onClick = { applySelection() },
-                                enabled = selectedCount > 0,
+                                enabled = !patchState.running && selectedCount > 0,
                                 modifier = Modifier.weight(1f),
                             ) {
                                 Text(
@@ -425,40 +393,92 @@ private fun CommunityPatchesScreen(
             else -> CommunityAppsContent(
                 apps = availableApps.values.toList(),
                 loading = loading,
+                scopeUnavailable = allowedPackages == null,
                 modifier = Modifier.padding(padding),
                 onSelect = { selectedPackage = it.packageName },
             )
         }
     }
 
-    if (showMorpheRequired) {
+    if (patchState.running && showProgressDialog) {
         AlertDialog(
-            onDismissRequest = { showMorpheRequired = false },
-            title = { Text(stringResource(R.string.community_morphe_required_title)) },
+            onDismissRequest = { showProgressDialog = false },
+            title = {
+                Text(
+                    patchState.title.ifBlank {
+                        stringResource(R.string.community_patch_progress_title)
+                    }
+                )
+            },
+            text = {
+                Column {
+                    val detail = listOfNotNull(patchState.appName, patchState.detail)
+                        .joinToString(" · ")
+                    if (detail.isNotBlank()) {
+                        Text(detail, style = MaterialTheme.typography.bodyMedium)
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 3.dp)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showProgressDialog = false }) {
+                    Text(stringResource(R.string.community_patch_background))
+                }
+            },
+        )
+    }
+
+    patchState.error?.let { message ->
+        AlertDialog(
+            onDismissRequest = { CommunityPatchController.clearResult() },
+            title = { Text(stringResource(R.string.community_patch_failed_title)) },
+            text = { Text(message) },
+            confirmButton = {
+                TextButton(onClick = { CommunityPatchController.clearResult() }) {
+                    Text(stringResource(R.string.community_patch_done))
+                }
+            },
+        )
+    }
+
+    patchState.success?.let { success ->
+        AlertDialog(
+            onDismissRequest = { CommunityPatchController.clearResult() },
+            title = { Text(stringResource(R.string.community_patch_success_title)) },
             text = {
                 Text(
                     stringResource(
-                        R.string.community_morphe_required_message,
-                        selectedApp?.name ?: stringResource(R.string.community_title),
+                        R.string.community_patch_success_message,
+                        success.appName,
+                        success.patchCount,
+                        success.bundleCount,
                     )
                 )
             },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        showMorpheRequired = false
-                        onOpenUrl(MORPHE_MANAGER_RELEASES_URL)
+                        CommunityPatchController.clearResult()
+                        launchApp(context, success.packageName)
                     },
                 ) {
-                    Text(stringResource(R.string.community_install_morphe))
+                    Text(stringResource(R.string.community_patch_open_app))
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showMorpheRequired = false }) {
-                    Text(stringResource(R.string.settings_close))
+                TextButton(onClick = { CommunityPatchController.clearResult() }) {
+                    Text(stringResource(R.string.community_patch_done))
                 }
             },
         )
+    }
+}
+
+private fun launchApp(context: Context, packageName: String) {
+    val intent = context.packageManager.getLaunchIntentForPackage(packageName) ?: return
+    runCatching {
+        context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 }
 
@@ -514,6 +534,7 @@ private fun ErrorContent(
 private fun CommunityAppsContent(
     apps: List<CommunityAppInfo>,
     loading: Boolean,
+    scopeUnavailable: Boolean,
     modifier: Modifier = Modifier,
     onSelect: (CommunityAppInfo) -> Unit,
 ) {
@@ -608,10 +629,10 @@ private fun CommunityAppsContent(
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Text(
-                        text = if (sortedApps.isEmpty()) {
-                            stringResource(R.string.community_no_apps)
-                        } else {
-                            stringResource(R.string.community_no_matching_apps)
+                        text = when {
+                            scopeUnavailable -> stringResource(R.string.settings_scope_unavailable)
+                            sortedApps.isEmpty() -> stringResource(R.string.community_no_apps)
+                            else -> stringResource(R.string.community_no_matching_apps)
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -846,8 +867,8 @@ private fun CommunityBundleCard(
         selection.size == group.patches.size -> ToggleableState.On
         else -> ToggleableState.Indeterminate
     }
-    var expanded by rememberSaveable(bundle.repo) { mutableStateOf(false) }
-    var showAllPatches by rememberSaveable(bundle.repo) { mutableStateOf(false) }
+    var expanded by rememberSaveable(group.key) { mutableStateOf(false) }
+    var showAllPatches by rememberSaveable(group.key) { mutableStateOf(false) }
     val visiblePatches = if (expanded) {
         if (showAllPatches) group.patches else group.patches.take(6)
     } else {
@@ -1007,12 +1028,10 @@ private fun CommunityBundleCard(
             ) {
                 TextButton(
                     onClick = {
-                        val url = bundle.deepLink?.takeIf { it.isNotBlank() }
-                            ?: "$MORPHE_SOURCE_URL${bundle.repo}"
-                        onOpenUrl(url)
+                        onOpenUrl(communityBundleUrl(bundle))
                     },
                 ) {
-                    Text(stringResource(R.string.community_add_to_morphe))
+                    Text(stringResource(R.string.community_view_source))
                 }
             }
         }
