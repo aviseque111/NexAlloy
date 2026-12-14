@@ -72,6 +72,7 @@ internal object CommunityPatchBundleRepository {
             }
         } catch (error: Exception) {
             if (cachedBundle != null) {
+                cachedBundle.markReadOnly()
                 onStatus("Using cached ${bundle.name}")
                 return cachedBundle
             }
@@ -79,6 +80,7 @@ internal object CommunityPatchBundleRepository {
         }
 
         if (cachedTag == release.tag && cachedBundle != null) {
+            cachedBundle.markReadOnly()
             return cachedBundle
         }
 
@@ -87,6 +89,9 @@ internal object CommunityPatchBundleRepository {
         try {
             downloadFile(release.url, target, onStatus)
             validateBundle(target)
+            // Android 14+ refuses to load a dex from a file the app can write to, and the
+            // patcher loads the bundle with DexClassLoader.
+            target.markReadOnly()
         } catch (error: Exception) {
             target.delete()
             throw error
@@ -223,12 +228,24 @@ internal object CommunityPatchBundleRepository {
                     }
                 }
                 if (!temporary.renameTo(target)) {
+                    // The previous download is read-only, so it cannot be overwritten in place.
+                    target.delete()
                     temporary.copyTo(target, overwrite = true)
                     temporary.delete()
                 }
             } finally {
                 temporary.delete()
             }
+        }
+    }
+
+    /**
+     * Makes a cached bundle loadable by [dalvik.system.DexClassLoader]. Android 14 and newer
+     * throw "Writable dex file is not allowed" for app-owned files with a write bit set.
+     */
+    private fun File.markReadOnly() {
+        if (canWrite()) {
+            check(setReadOnly()) { "Could not make $name read-only" }
         }
     }
 
