@@ -12,10 +12,14 @@ import app.morphe.patcher.apk.ApkMerger
 import app.morphe.patcher.apk.ApkUtils
 import app.morphe.patcher.currentPatcherVersion
 import app.morphe.patcher.logging.LogLevel
+import app.morphe.patcher.patch.ApkArchitecture
+import app.morphe.patcher.patch.InstallerType
 import app.morphe.patcher.patch.Patch
+import app.morphe.patcher.patch.PatchAvailability
 import app.morphe.patcher.patch.PatchBundleManifest
 import app.morphe.patcher.patch.appliesTo
 import app.morphe.patcher.patch.compareVersions
+import app.morphe.patcher.patch.defaultAvailability
 import app.morphe.patcher.patch.loadPatchesFromDex
 import app.morphe.patcher.patch.narrowingFormFactor
 import app.morphe.patcher.patch.supports
@@ -29,6 +33,7 @@ import java.util.logging.Handler
 import java.util.logging.LogRecord
 import java.util.zip.CRC32
 import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 import kotlin.coroutines.coroutineContext
 
@@ -221,6 +226,9 @@ internal object OnDemandPatchRunner {
             )
         } finally {
             workRoot.deleteRecursively()
+            context.cacheDir.listFiles()
+                ?.filter { it.name.startsWith("tmp_ARSCLib-") }
+                ?.forEach { it.deleteRecursively() }
         }
     }
 
@@ -286,8 +294,11 @@ internal object OnDemandPatchRunner {
     }
 
     /**
-     * Picks the Morphe default-enabled patches for the installed version and form factor.
-     * A package-specific patch must support the installed version, otherwise the app is refused.
+     * Picks the Morphe patches for the installed version and form factor that are available for a
+     * root MOUNT install. Patches can declare themselves unavailable or required for a given
+     * installer and architecture; for example, "GmsCore support" is only for non-root installs and
+     * renames the package, so the official bundle marks it unavailable for MOUNT. A
+     * package-specific patch must support the installed version, otherwise the app is refused.
      */
     private fun selectPatches(
         patches: Collection<Patch>,
@@ -295,6 +306,7 @@ internal object OnDemandPatchRunner {
         installed: InstalledApp,
         baseApk: File,
         release: PatchRelease,
+        architecture: ApkArchitecture = apkArchitecture(installed, baseApk),
     ): List<Patch> {
         val packageName = target.packageName
         val relevant = patches.filter { it.appliesTo(packageName) }
@@ -340,18 +352,24 @@ internal object OnDemandPatchRunner {
             )
         }
 
-        val defaultPatches = relevant.filter { patch ->
-            patch.default &&
-                patch.appliesTo(packageName, formFactor) &&
-                patch.supports(
-                    packageName,
-                    installed.versionName,
-                    installed.versionCode,
-                    formFactor,
-                ) &&
-                !patch.name.isNullOrBlank()
+        val availableForMount = relevant.filter { patch ->
+            val resolver = patch.availability ?: defaultAvailability(patch.default)
+            when (resolver.resolve(InstallerType.MOUNT, architecture)) {
+                PatchAvailability.ENABLED, PatchAvailability.REQUIRED -> true
+                PatchAvailability.DISABLED, PatchAvailability.UNAVAILABLE -> false
+            }
         }
-        val selected = defaultPatches
+        val selected = availableForMount
+            .filter { patch ->
+                patch.appliesTo(packageName, formFactor) &&
+                    patch.supports(
+                        packageName,
+                        installed.versionName,
+                        installed.versionCode,
+                        formFactor,
+                    ) &&
+                    !patch.name.isNullOrBlank()
+            }
             .groupBy { it.name.orEmpty() }
             .values
             .map { sameName ->
@@ -362,12 +380,48 @@ internal object OnDemandPatchRunner {
             .sortedBy { it.name }
         if (selected.isEmpty()) {
             error(
-                "No default-enabled Morphe patches support ${target.label} " +
-                    "${installed.versionName ?: installed.versionCode} with patches " +
-                    release.displayVersion
+                "No Morphe patches for ${target.label} " +
+                    "${installed.versionName ?: installed.versionCode} are available for a root " +
+                    "mount with patches ${release.displayVersion}"
             )
         }
         return selected
+    }
+
+    /**
+     * Primary ABI of the installed app that the patched APK will contain. Availability resolvers
+     * use [ApkArchitecture]; a bundle without any native libraries is [ApkArchitecture.UNIVERSAL].
+     */
+    private fun apkArchitecture(
+        installed: InstalledApp,
+        baseApk: File,
+    ): ApkArchitecture {
+        val presentAbis = mutableSetOf<String>()
+        (listOf(baseApk) + installed.splitApkPaths.map(::File)).forEach { archive ->
+            if (!archive.isFile) return@forEach
+            runCatching {
+                ZipFile(archive).use { zip ->
+                    zip.entries().asSequence().forEach { entry ->
+                        val name = entry.name
+                        if (name.startsWith("lib/")) {
+                            val abi = name.removePrefix("lib/").substringBefore('/')
+                            if (abi.isNotEmpty() && abi != name) presentAbis += abi
+                        }
+                    }
+                }
+            }
+        }
+        val priority = Build.SUPPORTED_ABIS.toList() +
+            listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
+        val abi = priority.firstOrNull { it in presentAbis }
+            ?: return ApkArchitecture.UNIVERSAL
+        return when (abi) {
+            "arm64-v8a" -> ApkArchitecture.ARM64_V8A
+            "armeabi-v7a" -> ApkArchitecture.ARMEABI_V7A
+            "x86_64" -> ApkArchitecture.X86_64
+            "x86" -> ApkArchitecture.X86
+            else -> ApkArchitecture.UNIVERSAL
+        }
     }
 
     /**
