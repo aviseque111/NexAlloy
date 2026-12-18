@@ -209,7 +209,7 @@ class OnDemandService : Service() {
         const val EXTRA_PACKAGE_NAME = "package_name"
         const val EXTRA_APP_NAME = "app_name"
 
-        fun apply(context: Context, target: TargetApp) {
+        internal fun apply(context: Context, target: TargetApp) {
             context.startForegroundService(
                 Intent(context, OnDemandService::class.java)
                     .setAction(ACTION_APPLY)

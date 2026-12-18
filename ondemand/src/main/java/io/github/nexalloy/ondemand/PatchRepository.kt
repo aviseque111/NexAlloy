@@ -2,8 +2,8 @@ package io.github.nexalloy.ondemand
 
 import android.content.Context
 import android.util.Log
-import app.morphe.patcher.PatchBundleManifest
 import app.morphe.patcher.currentPatcherVersion
+import app.morphe.patcher.patch.PatchBundleManifest
 import com.google.gson.Gson
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
