@@ -18,7 +18,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
-/** Runs patch downloads, patching and mounting in a foreground service. */
+/** Runs patch downloads, patch application, APK downloads and mounting in a foreground service. */
 class OnDemandService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var job: Job? = null
@@ -41,12 +41,13 @@ class OnDemandService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action
-        if (action != ACTION_APPLY && action != ACTION_UPDATE) {
+        if (action != ACTION_APPLY && action != ACTION_UPDATE && action != ACTION_DOWNLOAD_APK) {
             stopSelf()
             return START_NOT_STICKY
         }
         val initialTitle = when (action) {
             ACTION_APPLY -> getString(R.string.progress_applying)
+            ACTION_DOWNLOAD_APK -> getString(R.string.progress_downloading_apk)
             else -> getString(R.string.progress_updating)
         }
         // Every startForegroundService() call must call startForeground() promptly.
@@ -55,7 +56,7 @@ class OnDemandService : Service() {
 
         val packageName = intent.getStringExtra(EXTRA_PACKAGE_NAME)
         val target = TARGET_APPS.firstOrNull { it.packageName == packageName }
-        if (action == ACTION_APPLY && target == null) {
+        if ((action == ACTION_APPLY || action == ACTION_DOWNLOAD_APK) && target == null) {
             OnDemandController.fail(
                 getString(R.string.result_failed),
                 getString(R.string.error_unknown_app),
@@ -74,6 +75,7 @@ class OnDemandService : Service() {
                 }
                 when (action) {
                     ACTION_APPLY -> applyPatches(requireNotNull(target))
+                    ACTION_DOWNLOAD_APK -> downloadApk(requireNotNull(target))
                     ACTION_UPDATE -> updatePatches()
                 }
             } catch (error: Throwable) {
@@ -118,6 +120,31 @@ class OnDemandService : Service() {
                 target.label,
                 result.versionName ?: result.versionCode.toString(),
                 result.patchRelease,
+            ),
+        )
+    }
+
+    private suspend fun downloadApk(target: TargetApp) {
+        val result = ApkMirrorDownloader.download(this, target) { progress ->
+            OnDemandController.progress(progress)
+            updateNotification(
+                title = progress.title,
+                detail = listOfNotNull(target.label, progress.detail)
+                    .joinToString(" · ")
+                    .ifBlank { null },
+                fraction = progress.fraction,
+            )
+        }
+        OnDemandController.cacheChanged()
+        OnDemandController.succeed(
+            getString(R.string.result_downloaded_title),
+            getString(
+                R.string.result_downloaded_message,
+                target.label,
+                result.versionName,
+                result.versionCode,
+                result.formatLabel,
+                result.savedLocation,
             ),
         )
     }
@@ -205,6 +232,7 @@ class OnDemandService : Service() {
         private const val CHANNEL_ID = "on_demand_operations"
         private const val NOTIFICATION_ID = 0x4E59
         const val ACTION_APPLY = "io.github.nexalloy.ondemand.action.APPLY"
+        const val ACTION_DOWNLOAD_APK = "io.github.nexalloy.ondemand.action.DOWNLOAD_APK"
         const val ACTION_UPDATE = "io.github.nexalloy.ondemand.action.UPDATE"
         const val EXTRA_PACKAGE_NAME = "package_name"
         const val EXTRA_APP_NAME = "app_name"
@@ -213,6 +241,15 @@ class OnDemandService : Service() {
             context.startForegroundService(
                 Intent(context, OnDemandService::class.java)
                     .setAction(ACTION_APPLY)
+                    .putExtra(EXTRA_PACKAGE_NAME, target.packageName)
+                    .putExtra(EXTRA_APP_NAME, target.label)
+            )
+        }
+
+        internal fun downloadApk(context: Context, target: TargetApp) {
+            context.startForegroundService(
+                Intent(context, OnDemandService::class.java)
+                    .setAction(ACTION_DOWNLOAD_APK)
                     .putExtra(EXTRA_PACKAGE_NAME, target.packageName)
                     .putExtra(EXTRA_APP_NAME, target.label)
             )

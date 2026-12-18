@@ -26,6 +26,7 @@ internal object OnDemandCache {
             File(context.filesDir, "patches"),
             File(context.filesDir, "ondemand-signing.p12"),
             File(context.cacheDir, "on-demand-work"),
+            File(context.cacheDir, "apk-download"),
         )
         for (target in targets) {
             val deleted = runCatching { target.deleteRecursively() }

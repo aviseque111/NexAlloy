@@ -22,6 +22,15 @@
     <string name="app_installed">Installed · version %1$s</string>
     <string name="app_not_installed">Not installed</string>
 
+    <string name="section_download">Download compatible app</string>
+    <string name="download_select_app">Select an app above to download its patch-compatible version.</string>
+    <string name="download_supported_versions">Bundle-supported versions: %1$s</string>
+    <string name="download_versions_unknown">Compatibility versions are read from the cached Morphe bundle once it is downloaded.</string>
+    <string name="download_target_version">Selected version for this device: %1$s</string>
+    <string name="download_description">Fetches the newest bundle-supported version for this device from APKMirror.com, verifies its package name, version name and version code, and saves it to the public Download folder. No root access is required. Single APKs are preferred over bundles when available.</string>
+    <string name="action_download_for">Download compatible APK for %1$s</string>
+    <string name="action_download_for_version">Download %1$s %2$s</string>
+
     <string name="section_apply">Apply on demand</string>
     <string name="action_select_app">Select an app to patch</string>
     <string name="action_apply_to">Apply patches to %1$s</string>
@@ -31,6 +40,7 @@
     <string name="progress_working">Working…</string>
     <string name="progress_applying">Applying patches</string>
     <string name="progress_updating">Updating Morphe patches</string>
+    <string name="progress_downloading_apk">Downloading app from APKMirror</string>
     <string name="progress_checking_root">Checking root access</string>
     <string name="result_failed">Operation failed</string>
     <string name="result_applied_title">Patches applied</string>
@@ -39,7 +49,10 @@
     <string name="result_updated_message">Downloaded Morphe patches %1$s (%2$s) from GitHub releases.</string>
     <string name="result_up_to_date_title">Already up to date</string>
     <string name="result_up_to_date_message">Morphe patches %1$s is already the latest official release. No download was needed.</string>
+    <string name="result_downloaded_title">App downloaded</string>
+    <string name="result_downloaded_message">%1$s %2$s (versionCode %3$d, %4$s) from APKMirror.com was saved to %5$s.</string>
     <string name="error_root_required">Root access is required. Grant root to this app and tap Check root.</string>
+    <string name="error_storage_permission">Storage permission is required to save downloads to the Download folder on this Android version.</string>
     <string name="error_unknown_app">Unknown app selection.</string>
     <string name="error_unknown">Unknown error.</string>
     <string name="error_interrupted">The operation was interrupted.</string>

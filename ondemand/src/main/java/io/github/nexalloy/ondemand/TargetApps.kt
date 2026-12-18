@@ -8,11 +8,20 @@ import android.os.Build
 internal data class TargetApp(
     val packageName: String,
     val label: String,
+    val apkMirrorPath: String,
 )
 
 internal val TARGET_APPS = listOf(
-    TargetApp("com.google.android.youtube", "YouTube"),
-    TargetApp("com.reddit.frontpage", "Reddit"),
+    TargetApp(
+        packageName = "com.google.android.youtube",
+        label = "YouTube",
+        apkMirrorPath = "google-inc/youtube",
+    ),
+    TargetApp(
+        packageName = "com.reddit.frontpage",
+        label = "Reddit",
+        apkMirrorPath = "redditinc/reddit",
+    ),
 )
 
 internal data class InstalledApp(

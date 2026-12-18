@@ -93,11 +93,32 @@ private fun OnDemandScreen(resumeTick: Int) {
     var rootStatus by remember { mutableStateOf<RootStatus?>(null) }
     var cachedRelease by remember { mutableStateOf<PatchRelease?>(null) }
     var installed by remember { mutableStateOf<Map<String, InstalledApp?>?>(null) }
+    var compatibility by remember { mutableStateOf<CompatibilitySnapshot?>(null) }
     var selectedPackage by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingDownloadPackage by rememberSaveable { mutableStateOf<String?>(null) }
 
     val notificationPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) {}
+    val storagePermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val packageName = pendingDownloadPackage
+        pendingDownloadPackage = null
+        if (packageName != null) {
+            val target = TARGET_APPS.firstOrNull { it.packageName == packageName }
+            if (target != null) {
+                if (granted) {
+                    OnDemandService.downloadApk(context, target)
+                } else {
+                    OnDemandController.fail(
+                        context.getString(R.string.result_failed),
+                        context.getString(R.string.error_storage_permission),
+                    )
+                }
+            }
+        }
+    }
     LaunchedEffect(Unit) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
@@ -109,6 +130,15 @@ private fun OnDemandScreen(resumeTick: Int) {
 
     LaunchedEffect(uiState.cacheRevision) {
         cachedRelease = withContext(Dispatchers.IO) { PatchRepository.cached(context) }
+    }
+
+    LaunchedEffect(cachedRelease) {
+        val release = cachedRelease
+        compatibility = if (release == null) {
+            null
+        } else {
+            withContext(Dispatchers.IO) { PatchCompatibility.snapshot(context, release) }
+        }
     }
 
     LaunchedEffect(resumeTick) {
@@ -128,6 +158,19 @@ private fun OnDemandScreen(resumeTick: Int) {
         scope.launch {
             val granted = withContext(Dispatchers.IO) { RootShell.hasRoot(context.cacheDir) }
             rootStatus = if (granted) RootStatus.GRANTED else RootStatus.DENIED
+        }
+    }
+
+    fun startDownload(app: TargetApp) {
+        if (uiState.running) return
+        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P &&
+            context.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            pendingDownloadPackage = app.packageName
+            storagePermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        } else {
+            OnDemandService.downloadApk(context, app)
         }
     }
 
@@ -257,7 +300,7 @@ private fun OnDemandScreen(resumeTick: Int) {
                     for (app in TARGET_APPS) {
                         val appInstalled = installed?.get(app.packageName)
                         val isSelected = selectedPackage == app.packageName
-                        val enabled = appInstalled != null && !uiState.running
+                        val enabled = !uiState.running
                         Card(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -324,6 +367,76 @@ private fun OnDemandScreen(resumeTick: Int) {
                                 }
                             }
                         }
+                    }
+                }
+            }
+
+            SectionCard(title = stringResource(R.string.section_download)) {
+                val app = selectedApp
+                if (app == null) {
+                    Text(
+                        text = stringResource(R.string.download_select_app),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    val supported =
+                        compatibility?.supportedVersions?.get(app.packageName).orEmpty()
+                    val downloadVersion = compatibility?.downloadVersions?.get(app.packageName)
+                    Text(
+                        text = if (supported.isEmpty()) {
+                            stringResource(R.string.download_versions_unknown)
+                        } else {
+                            val shown = supported.take(8).joinToString(", ")
+                            val suffix = if (supported.size > 8) {
+                                ", +${supported.size - 8} more"
+                            } else {
+                                ""
+                            }
+                            stringResource(
+                                R.string.download_supported_versions,
+                                shown + suffix,
+                            )
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (downloadVersion != null) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = stringResource(
+                                R.string.download_target_version,
+                                downloadVersion,
+                            ),
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = stringResource(R.string.download_description),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Button(
+                        onClick = { startDownload(app) },
+                        enabled = !uiState.running,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp),
+                    ) {
+                        Text(
+                            text = if (downloadVersion != null) {
+                                stringResource(
+                                    R.string.action_download_for_version,
+                                    app.label,
+                                    downloadVersion,
+                                )
+                            } else {
+                                stringResource(R.string.action_download_for, app.label)
+                            },
+                        )
                     }
                 }
             }
