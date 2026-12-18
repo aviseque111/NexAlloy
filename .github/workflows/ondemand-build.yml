@@ -24,7 +24,6 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          submodules: recursive
           fetch-depth: 0
 
       - name: Set up JDK
@@ -64,7 +63,7 @@ jobs:
           echo "KEYSTORE_FILE=../key.jks" >> signing.properties
 
       - name: Build release APK
-        run: ./gradlew :ondemand:assembleRelease --stacktrace
+        run: ./gradlew :ondemand:assembleRelease --configure-on-demand --stacktrace
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v7
