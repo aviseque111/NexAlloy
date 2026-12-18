@@ -72,7 +72,9 @@ internal object ApkMirrorDownloader {
         val mimeType: String,
     ) {
         APK("APK", "apk", "application/vnd.android.package-archive"),
-        BUNDLE("APKM bundle", "apkm", "application/zip"),
+        // Android's MediaStore appends ".zip" to a ".apkm" name when the MIME type is
+        // application/zip. An unregistered type keeps the requested .apkm display name intact.
+        BUNDLE("APKM bundle", "apkm", "application/x-apkm"),
     }
 
     private data class Page(val url: String, val html: String)
