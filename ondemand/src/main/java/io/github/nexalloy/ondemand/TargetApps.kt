@@ -30,6 +30,7 @@ internal data class InstalledApp(
     val versionCode: Long,
     val baseApkPath: String,
     val splitApkPaths: List<String>,
+    val primaryAbi: String?,
 )
 
 @Suppress("DEPRECATION")
@@ -54,6 +55,7 @@ internal fun installedApp(context: Context, target: TargetApp): InstalledApp? {
         versionCode = info.longVersionCodeCompat(),
         baseApkPath = applicationInfo.sourceDir,
         splitApkPaths = applicationInfo.splitSourceDirs?.toList().orEmpty(),
+        primaryAbi = applicationInfo.primaryCpuAbi,
     )
 }
 

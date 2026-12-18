@@ -13,16 +13,12 @@ import app.morphe.patcher.apk.ApkUtils
 import app.morphe.patcher.currentPatcherVersion
 import app.morphe.patcher.logging.LogLevel
 import app.morphe.patcher.patch.ApkArchitecture
-import app.morphe.patcher.patch.InstallerType
+import app.morphe.patcher.patch.FormFactor
 import app.morphe.patcher.patch.Patch
-import app.morphe.patcher.patch.PatchAvailability
 import app.morphe.patcher.patch.PatchBundleManifest
 import app.morphe.patcher.patch.appliesTo
-import app.morphe.patcher.patch.compareVersions
-import app.morphe.patcher.patch.defaultAvailability
 import app.morphe.patcher.patch.loadPatchesFromDex
 import app.morphe.patcher.patch.narrowingFormFactor
-import app.morphe.patcher.patch.supports
 import app.morphe.patcher.logging.Logger as MorpheLogger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -50,9 +46,12 @@ internal data class ApplyResult(
 /**
  * Patches the installed stock APK of supported target apps with the official Morphe bundle.
  *
- * Only default-enabled patches that apply to the selected package/form factor and declare the
- * installed version as supported are selected. Incompatible app versions are refused before any
- * patching starts. The signed result is mounted until reboot by [RootMountInstaller].
+ * Only patches that apply to the selected package, form factor, architecture and installed
+ * version are eligible. Automatic mode picks the bundle's default-enabled patches; manual mode
+ * applies [requestedPatchNames] plus any patches the bundle requires for a root mount. The list
+ * of eligible patches changes with the installed app version. Incompatible app versions are
+ * refused before any patching starts. The signed result is mounted until reboot by
+ * [RootMountInstaller].
  */
 internal object OnDemandPatchRunner {
     private const val TAG = "NexAlloyOnDemand"
@@ -60,6 +59,7 @@ internal object OnDemandPatchRunner {
     suspend fun apply(
         context: Context,
         target: TargetApp,
+        requestedPatchNames: Set<String>? = null,
         onProgress: (PatchProgress) -> Unit,
     ): ApplyResult = withContext(Dispatchers.IO) {
         val installed = installedApp(context, target)
@@ -117,6 +117,7 @@ internal object OnDemandPatchRunner {
                 installed = installed,
                 baseApk = stockBase,
                 release = release,
+                requestedPatchNames = requestedPatchNames,
             )
             onProgress(
                 PatchProgress(
@@ -294,11 +295,13 @@ internal object OnDemandPatchRunner {
     }
 
     /**
-     * Picks the Morphe patches for the installed version and form factor that are available for a
-     * root MOUNT install. Patches can declare themselves unavailable or required for a given
-     * installer and architecture; for example, "GmsCore support" is only for non-root installs and
-     * renames the package, so the official bundle marks it unavailable for MOUNT. A
-     * package-specific patch must support the installed version, otherwise the app is refused.
+     * Picks the Morphe patches for the installed version, version code, form factor and
+     * architecture that are available for a root MOUNT install. Patches can declare themselves
+     * unavailable or required for a given installer and architecture; for example, "GmsCore
+     * support" is only for non-root installs and renames the package, so the official bundle
+     * marks it unavailable for MOUNT. A package-specific patch must support the installed
+     * version, otherwise the app is refused. With [requestedPatchNames] null the bundle defaults
+     * are used; otherwise the requested compatible patches plus required patches are used.
      */
     private fun selectPatches(
         patches: Collection<Patch>,
@@ -306,6 +309,7 @@ internal object OnDemandPatchRunner {
         installed: InstalledApp,
         baseApk: File,
         release: PatchRelease,
+        requestedPatchNames: Set<String>? = null,
         architecture: ApkArchitecture = apkArchitecture(installed, baseApk),
     ): List<Patch> {
         val packageName = target.packageName
@@ -322,24 +326,19 @@ internal object OnDemandPatchRunner {
                 "Morphe patches ${release.displayVersion} contain no patches for ${target.label}"
             )
         }
-        val supportsInstalled = packageSpecific.any { patch ->
-            patch.compatibility.orEmpty().any { compatibility ->
-                compatibility.packageName == packageName &&
-                    (formFactor == null || compatibility.supports(formFactor)) &&
-                    compatibility.supports(installed.versionName, installed.versionCode)
-            }
-        }
+        val supportsInstalled = PatchCompatibility.supportsInstalledVersion(
+            patches = patches,
+            packageName = packageName,
+            versionName = installed.versionName,
+            versionCode = installed.versionCode,
+            formFactor = formFactor,
+        )
         if (!supportsInstalled) {
-            val supported = packageSpecific
-                .flatMap { it.compatibility.orEmpty() }
-                .filter { compatibility ->
-                    compatibility.packageName == packageName &&
-                        (formFactor == null || compatibility.supports(formFactor))
-                }
-                .flatMap { it.targets }
-                .mapNotNull { it.version }
-                .distinct()
-                .sortedWith { a, b -> compareVersions(b, a) }
+            val supported = PatchCompatibility.supportedVersionLabels(
+                patches = patches,
+                packageName = packageName,
+                formFactor = formFactor,
+            )
             val installedLabel = installed.versionName ?: installed.versionCode.toString()
             error(
                 "Installed ${target.label} $installedLabel is not supported by " +
@@ -352,36 +351,47 @@ internal object OnDemandPatchRunner {
             )
         }
 
-        val availableForMount = relevant.filter { patch ->
-            val resolver = patch.availability ?: defaultAvailability(patch.default)
-            when (resolver.resolve(InstallerType.MOUNT, architecture)) {
-                PatchAvailability.ENABLED, PatchAvailability.REQUIRED -> true
-                PatchAvailability.DISABLED, PatchAvailability.UNAVAILABLE -> false
-            }
-        }
-        val selected = availableForMount
-            .filter { patch ->
-                patch.appliesTo(packageName, formFactor) &&
-                    patch.supports(
-                        packageName,
-                        installed.versionName,
-                        installed.versionCode,
-                        formFactor,
-                    ) &&
-                    !patch.name.isNullOrBlank()
-            }
-            .groupBy { it.name.orEmpty() }
-            .values
-            .map { sameName ->
-                sameName.maxByOrNull { patch ->
-                    patch.compatibility.orEmpty().count { it.packageName == packageName }
-                } ?: sameName.first()
-            }
-            .sortedBy { it.name }
-        if (selected.isEmpty()) {
+        val candidates = PatchCompatibility.mountCandidates(
+            patches = patches,
+            packageName = packageName,
+            versionName = installed.versionName,
+            versionCode = installed.versionCode,
+            formFactor = formFactor,
+            architecture = architecture,
+        )
+        if (candidates.isEmpty()) {
             error(
                 "No Morphe patches for ${target.label} " +
                     "${installed.versionName ?: installed.versionCode} are available for a root " +
+                    "mount with patches ${release.displayVersion}"
+            )
+        }
+
+        val requested = requestedPatchNames
+            ?.filter { it.isNotBlank() }
+            ?.toSet()
+        val selectedCandidates = if (requested == null) {
+            candidates.filter { it.option.isDefaultSelected }
+        } else {
+            if (requested.isEmpty()) {
+                error("Select at least one Morphe patch for ${target.label}")
+            }
+            val availableNames = candidates.mapTo(mutableSetOf()) { it.option.name }
+            val unavailable = requested.filterNot { it in availableNames }.sorted()
+            if (unavailable.isNotEmpty()) {
+                error(
+                    "Selected patches are not available for ${target.label} " +
+                        "${installed.versionName ?: installed.versionCode} with patches " +
+                        "${release.displayVersion}: ${unavailable.joinToString()}"
+                )
+            }
+            candidates.filter { it.option.isRequired || it.option.name in requested }
+        }
+        val selected = selectedCandidates.map { it.patch }
+        if (selected.isEmpty()) {
+            error(
+                "No Morphe patches for ${target.label} " +
+                    "${installed.versionName ?: installed.versionCode} are enabled for a root " +
                     "mount with patches ${release.displayVersion}"
             )
         }

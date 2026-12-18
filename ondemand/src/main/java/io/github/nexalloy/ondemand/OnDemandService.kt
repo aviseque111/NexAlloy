@@ -65,6 +65,14 @@ class OnDemandService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        val requestedPatchNames = intent
+            .getStringArrayListExtra(EXTRA_PATCH_NAMES)
+            ?.filter { it.isNotBlank() }
+            ?.toSet()
+        val requestedVersion = intent
+            .getStringExtra(EXTRA_VERSION_NAME)
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
 
         job = scope.launch {
             OnDemandController.begin(initialTitle)
@@ -74,8 +82,8 @@ class OnDemandService : Service() {
                     OnDemandController.cacheChanged()
                 }
                 when (action) {
-                    ACTION_APPLY -> applyPatches(requireNotNull(target))
-                    ACTION_DOWNLOAD_APK -> downloadApk(requireNotNull(target))
+                    ACTION_APPLY -> applyPatches(requireNotNull(target), requestedPatchNames)
+                    ACTION_DOWNLOAD_APK -> downloadApk(requireNotNull(target), requestedVersion)
                     ACTION_UPDATE -> updatePatches()
                 }
             } catch (error: Throwable) {
@@ -95,13 +103,20 @@ class OnDemandService : Service() {
         return START_NOT_STICKY
     }
 
-    private suspend fun applyPatches(target: TargetApp) {
+    private suspend fun applyPatches(
+        target: TargetApp,
+        requestedPatchNames: Set<String>?,
+    ) {
         OnDemandController.progress(PatchProgress(getString(R.string.progress_checking_root)))
         updateNotification(getString(R.string.progress_checking_root), target.label, null)
         if (!RootShell.hasRoot(cacheDir)) {
             error(getString(R.string.error_root_required))
         }
-        val result = OnDemandPatchRunner.apply(this, target) { progress ->
+        val result = OnDemandPatchRunner.apply(
+            context = this,
+            target = target,
+            requestedPatchNames = requestedPatchNames,
+        ) { progress ->
             OnDemandController.progress(progress)
             updateNotification(
                 title = progress.title,
@@ -124,8 +139,8 @@ class OnDemandService : Service() {
         )
     }
 
-    private suspend fun downloadApk(target: TargetApp) {
-        val result = ApkMirrorDownloader.download(this, target) { progress ->
+    private suspend fun downloadApk(target: TargetApp, requestedVersion: String?) {
+        val result = ApkMirrorDownloader.download(this, target, requestedVersion) { progress ->
             OnDemandController.progress(progress)
             updateNotification(
                 title = progress.title,
@@ -236,23 +251,40 @@ class OnDemandService : Service() {
         const val ACTION_UPDATE = "io.github.nexalloy.ondemand.action.UPDATE"
         const val EXTRA_PACKAGE_NAME = "package_name"
         const val EXTRA_APP_NAME = "app_name"
+        const val EXTRA_PATCH_NAMES = "patch_names"
+        const val EXTRA_VERSION_NAME = "version_name"
 
-        internal fun apply(context: Context, target: TargetApp) {
-            context.startForegroundService(
-                Intent(context, OnDemandService::class.java)
-                    .setAction(ACTION_APPLY)
-                    .putExtra(EXTRA_PACKAGE_NAME, target.packageName)
-                    .putExtra(EXTRA_APP_NAME, target.label)
-            )
+        internal fun apply(
+            context: Context,
+            target: TargetApp,
+            patchNames: Set<String>? = null,
+        ) {
+            val intent = Intent(context, OnDemandService::class.java)
+                .setAction(ACTION_APPLY)
+                .putExtra(EXTRA_PACKAGE_NAME, target.packageName)
+                .putExtra(EXTRA_APP_NAME, target.label)
+            if (patchNames != null) {
+                intent.putStringArrayListExtra(
+                    EXTRA_PATCH_NAMES,
+                    ArrayList(patchNames.sorted()),
+                )
+            }
+            context.startForegroundService(intent)
         }
 
-        internal fun downloadApk(context: Context, target: TargetApp) {
-            context.startForegroundService(
-                Intent(context, OnDemandService::class.java)
-                    .setAction(ACTION_DOWNLOAD_APK)
-                    .putExtra(EXTRA_PACKAGE_NAME, target.packageName)
-                    .putExtra(EXTRA_APP_NAME, target.label)
-            )
+        internal fun downloadApk(
+            context: Context,
+            target: TargetApp,
+            versionName: String? = null,
+        ) {
+            val intent = Intent(context, OnDemandService::class.java)
+                .setAction(ACTION_DOWNLOAD_APK)
+                .putExtra(EXTRA_PACKAGE_NAME, target.packageName)
+                .putExtra(EXTRA_APP_NAME, target.label)
+            if (versionName != null) {
+                intent.putExtra(EXTRA_VERSION_NAME, versionName)
+            }
+            context.startForegroundService(intent)
         }
 
         fun update(context: Context) {

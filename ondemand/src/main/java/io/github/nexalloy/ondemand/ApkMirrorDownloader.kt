@@ -33,8 +33,10 @@ internal data class DownloadResult(
 )
 
 /**
- * Resolves the newest bundle-supported app version for this device from APKMirror.com, downloads
- * the matching artifact, verifies its package identity and saves it to the public Download folder.
+ * Resolves a bundle-supported app version for this device from APKMirror.com, downloads the
+ * matching artifact, verifies its package identity and saves it to the public Download folder.
+ * When [requestedVersion] is null the newest compatible version is used; otherwise that exact
+ * bundle-supported and device-compatible version is required.
  *
  * APKMirror is only a file host: version, version code constraints and minimum SDK come from the
  * downloaded Morphe patch bundle's compatibility metadata.
@@ -118,6 +120,7 @@ internal object ApkMirrorDownloader {
     suspend fun download(
         context: Context,
         target: TargetApp,
+        requestedVersion: String? = null,
         onProgress: (PatchProgress) -> Unit,
     ): DownloadResult = withContext(Dispatchers.IO) {
         if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P &&
@@ -144,11 +147,21 @@ internal object ApkMirrorDownloader {
                     "${target.label} versions"
             )
         }
-        val appTarget = PatchCompatibility.selectDownloadTarget(patches, target.packageName)
-            ?: error(
+        val appTarget = PatchCompatibility.selectDownloadTarget(
+            patches = patches,
+            packageName = target.packageName,
+            requestedVersion = requestedVersion,
+        ) ?: if (requestedVersion == null) {
+            error(
                 "Morphe patches ${release.displayVersion} support ${target.label} only on " +
                     "newer Android versions"
             )
+        } else {
+            error(
+                "Morphe patches ${release.displayVersion} do not support ${target.label} " +
+                    "$requestedVersion on this device"
+            )
+        }
         val versionName = appTarget.version
             ?: error("Morphe patches declare no version for ${target.label}")
         val allowedVersionCodes = appTarget.versionCodes

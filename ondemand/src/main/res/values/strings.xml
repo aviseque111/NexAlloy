@@ -24,17 +24,43 @@
 
     <string name="section_download">Download compatible app</string>
     <string name="download_select_app">Select an app above to download its patch-compatible version.</string>
-    <string name="download_supported_versions">Bundle-supported versions: %1$s</string>
-    <string name="download_versions_unknown">Compatibility versions are read from the cached Morphe bundle once it is downloaded.</string>
-    <string name="download_target_version">Selected version for this device: %1$s</string>
-    <string name="download_description">Fetches the newest bundle-supported version for this device from APKMirror.com, verifies its package name, version name and version code, and saves it to the public Download folder. No root access is required. Single APKs are preferred over bundles when available.</string>
+    <string name="download_supported_versions">Compatible versions for this device: %1$s</string>
+    <string name="download_versions_unknown">Compatible versions are read from the cached Morphe bundle once it is downloaded.</string>
+    <string name="download_no_compatible_version">No bundle-supported version of %1$s is compatible with this device.</string>
+    <string name="download_target_version">Download version: %1$s</string>
+    <string name="download_version_automatic">Automatic · newest compatible is %1$s</string>
+    <string name="download_version_manual">Manual · %1$s</string>
+    <string name="download_version_dialog_title">Choose %1$s version</string>
+    <string name="download_version_auto_option">Automatic · newest compatible</string>
+    <string name="download_version_auto_detail">Newest compatible version: %1$s</string>
+    <string name="action_change_version">Change</string>
+    <string name="download_description">Fetches the selected bundle-supported version for this device from APKMirror.com, verifies its package name, version name and version code, and saves it to the public Download folder. No root access is required. Single APKs are preferred over bundles when available.</string>
     <string name="action_download_for">Download compatible APK for %1$s</string>
     <string name="action_download_for_version">Download %1$s %2$s</string>
 
     <string name="section_apply">Apply on demand</string>
     <string name="action_select_app">Select an app to patch</string>
     <string name="action_apply_to">Apply patches to %1$s</string>
-    <string name="apply_description">Applies the Morphe default-enabled patches that support the installed version and form factor. Incompatible versions are refused. Patch effects stay active only until the next reboot; re-applying requires root and tapping Apply again.</string>
+    <string name="apply_mode_automatic">Automatic</string>
+    <string name="apply_mode_manual">Manual</string>
+    <string name="apply_auto_summary">Uses %1$d default-enabled compatible patches</string>
+    <string name="apply_manual_summary">%1$d of %2$d compatible patches selected</string>
+    <string name="apply_manual_mode_summary">Choose which compatible patches to apply</string>
+    <string name="apply_choose_patches">Choose patches (%1$d of %2$d selected)</string>
+    <string name="apply_patch_selection_note">Choices come from Morphe patches %1$s and apply only to installed %2$s %3$s (versionCode %4$d). Patches vary between app versions; changing the installed version or patch bundle rebuilds this list and resets manual choices.</string>
+    <string name="apply_no_compatible_patches">No Morphe patches in the cached bundle can be applied to installed %1$s %2$s for a root mount.</string>
+    <string name="apply_supported_versions">Bundle-supported versions: %1$s</string>
+    <string name="apply_no_bundle_cached">No patch bundle is cached yet. Apply will fetch the latest official bundle automatically; tap Update patches first to choose patches manually.</string>
+    <string name="apply_compatibility_loading">Reading compatible patches from the cached Morphe bundle…</string>
+    <string name="apply_no_patches_selected">Select at least one patch to apply.</string>
+    <string name="apply_no_default_patches">This bundle enables no patches by default. Switch to Manual to choose compatible patches.</string>
+    <string name="choose_patches_title">Patches for %1$s %2$s</string>
+    <string name="choose_patches_count">%1$d of %2$d selected</string>
+    <string name="action_defaults">Defaults</string>
+    <string name="patch_status_required">Required for root mount</string>
+    <string name="patch_status_default">Enabled by default</string>
+    <string name="patch_status_optional">Disabled by default</string>
+    <string name="apply_description">Applies Morphe patches for the installed app version and form factor. Automatic uses the bundle\'s default-enabled patches; manual lets you choose from patches compatible with that installed version. Incompatible versions are refused. Patch effects stay active only until the next reboot; re-applying requires root and tapping Apply again.</string>
     <string name="apply_root_required">Root access is required before patching.</string>
 
     <string name="progress_working">Working…</string>
@@ -57,4 +83,6 @@
     <string name="error_unknown">Unknown error.</string>
     <string name="error_interrupted">The operation was interrupted.</string>
     <string name="action_ok">OK</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_done">Done</string>
 </resources>
