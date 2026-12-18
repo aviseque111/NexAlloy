@@ -24,7 +24,7 @@ internal object PatchCompatibility {
     fun bundleFile(context: Context, release: PatchRelease): File =
         File(File(context.filesDir, "patches"), release.fileName)
 
-    fun loadPatches(bundleFile: File): List<Patch> {
+    fun loadPatches(bundleFile: File): Set<Patch> {
         require(bundleFile.isFile) { "Cached patch bundle is missing" }
         return loadPatchesFromDex(setOf(bundleFile))
     }
@@ -57,7 +57,10 @@ internal object PatchCompatibility {
         formFactor: FormFactor = FormFactor.MOBILE,
     ): AppTarget? =
         supportedTargets(patches, packageName, formFactor)
-            .firstOrNull { target -> target.minSdk == null || target.minSdk <= sdkInt }
+            .firstOrNull { target ->
+                val minSdk = target.minSdk
+                minSdk == null || minSdk <= sdkInt
+            }
 
     fun snapshot(context: Context, release: PatchRelease): CompatibilitySnapshot? {
         val patches = runCatching { loadPatches(bundleFile(context, release)) }.getOrNull()
