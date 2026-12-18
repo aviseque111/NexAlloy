@@ -9,6 +9,7 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -149,6 +150,24 @@ internal object PatchRepository {
             .takeIf { it.isNotEmpty() }
 
     private fun fetchLatestRemote(): RemoteRelease {
+        val api = runCatching { fetchLatestRemoteFromApi() }
+        api.getOrNull()?.let { return it }
+        val apiError = api.exceptionOrNull()
+        Log.w(
+            TAG,
+            "GitHub API release lookup failed, using the public release page: ${apiError?.message}",
+        )
+        return runCatching { fetchLatestRemoteFromWeb() }.getOrElse { webError ->
+            throw IllegalStateException(
+                "Could not resolve the latest Morphe patch release: " +
+                    "${apiError?.message ?: "GitHub API failed"}; " +
+                    "release page fallback: ${webError.message}",
+                webError,
+            )
+        }
+    }
+
+    private fun fetchLatestRemoteFromApi(): RemoteRelease {
         val request = Request.Builder()
             .url(RELEASES_LATEST)
             .header("User-Agent", USER_AGENT)
@@ -192,6 +211,81 @@ internal object PatchRepository {
                     digest = digest,
                     size = size,
                     publishedAt = json.string("published_at"),
+                )
+            }
+            error("GitHub release $tag has no .mpp patch bundle asset")
+        }
+    }
+
+    /**
+     * GitHub's unauthenticated API allows only 60 requests per hour per address, which mobile
+     * networks and shared IPs can exhaust. The public release pages expose the same tag, asset
+     * names, download links and SHA-256 digests without that quota.
+     */
+    private fun fetchLatestRemoteFromWeb(): RemoteRelease {
+        val latestUrl = "https://github.com/$REPO/releases/latest"
+        val latestRequest = Request.Builder()
+            .url(latestUrl)
+            .header("User-Agent", USER_AGENT)
+            .header("Accept", "text/html")
+            .build()
+        val tag = http.newCall(latestRequest).execute().use { response ->
+            if (!response.isSuccessful) {
+                error("GitHub release page request failed: HTTP ${response.code}")
+            }
+            val path = response.request.url.encodedPath
+            val encodedTag = path.substringAfter("/releases/tag/", "")
+            if (encodedTag.isBlank() || encodedTag == path) {
+                error("GitHub release page did not resolve to a release tag")
+            }
+            java.net.URLDecoder.decode(encodedTag, "UTF-8")
+        }
+        val expandedUrl = "https://github.com".toHttpUrl().newBuilder()
+            .addPathSegment(REPO.substringBefore('/'))
+            .addPathSegment(REPO.substringAfter('/'))
+            .addPathSegment("releases")
+            .addPathSegment("expanded_assets")
+            .addPathSegment(tag)
+            .build()
+        val assetsRequest = Request.Builder()
+            .url(expandedUrl)
+            .header("User-Agent", USER_AGENT)
+            .header("Accept", "text/html")
+            .build()
+        http.newCall(assetsRequest).execute().use { response ->
+            if (!response.isSuccessful) {
+                error("GitHub release assets page request failed: HTTP ${response.code}")
+            }
+            val body = response.body ?: error("GitHub returned an empty response")
+            val html = body.string()
+            val links = Regex(
+                """href="([^"]*/releases/download/[^"]+)"[^>]*>\s*<span[^>]*>([^<]+)</span>"""
+            ).findAll(html).toList()
+            for ((index, link) in links.withIndex()) {
+                val href = link.groupValues[1].replace("&amp;", "&")
+                val name = link.groupValues[2].trim()
+                    .takeIf { it.isNotEmpty() }
+                    ?: href.substringAfterLast('/')
+                if (!isBundleAsset(name)) continue
+                val segmentEnd = links.getOrNull(index + 1)?.range?.first
+                    ?: minOf(html.length, link.range.last + 4096)
+                val segment = html.substring(
+                    link.range.last + 1,
+                    minOf(segmentEnd, link.range.last + 4096),
+                )
+                val digest = Regex("""sha256:[0-9a-fA-F]{64}""").find(segment)?.value
+                val downloadUrl = if (href.startsWith("http://") || href.startsWith("https://")) {
+                    href
+                } else {
+                    "https://github.com/${href.removePrefix("/")}"
+                }
+                return RemoteRelease(
+                    tag = tag,
+                    assetName = name,
+                    downloadUrl = downloadUrl,
+                    digest = digest,
+                    size = null,
+                    publishedAt = null,
                 )
             }
             error("GitHub release $tag has no .mpp patch bundle asset")
