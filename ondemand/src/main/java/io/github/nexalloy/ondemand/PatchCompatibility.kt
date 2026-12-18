@@ -84,7 +84,10 @@ internal object PatchCompatibility {
         formFactor: FormFactor = FormFactor.MOBILE,
     ): List<String> =
         supportedTargets(patches, packageName, formFactor)
-            .filter { target -> target.minSdk == null || target.minSdk <= sdkInt }
+            .filter { target ->
+                val minSdk = target.minSdk
+                minSdk == null || minSdk <= sdkInt
+            }
             .mapNotNull { it.version }
             .distinct()
 
@@ -101,9 +104,10 @@ internal object PatchCompatibility {
     ): AppTarget? =
         supportedTargets(patches, packageName, formFactor)
             .firstOrNull { target ->
+                val minSdk = target.minSdk
                 (requestedVersion == null ||
                     target.version?.equals(requestedVersion, ignoreCase = true) == true) &&
-                    (target.minSdk == null || target.minSdk <= sdkInt)
+                    (minSdk == null || minSdk <= sdkInt)
             }
 
     /** Whether any package-specific patch declares the installed version and form factor. */

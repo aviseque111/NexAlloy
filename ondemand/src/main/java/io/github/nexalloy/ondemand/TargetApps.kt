@@ -55,8 +55,22 @@ internal fun installedApp(context: Context, target: TargetApp): InstalledApp? {
         versionCode = info.longVersionCodeCompat(),
         baseApkPath = applicationInfo.sourceDir,
         splitApkPaths = applicationInfo.splitSourceDirs?.toList().orEmpty(),
-        primaryAbi = applicationInfo.primaryCpuAbi,
+        primaryAbi = installedAbi(applicationInfo.nativeLibraryDir),
     )
+}
+
+private fun installedAbi(nativeLibraryDir: String?): String? {
+    val abi = nativeLibraryDir
+        ?.trimEnd('/')
+        ?.substringAfterLast('/')
+        ?.lowercase()
+    return when (abi) {
+        "arm64" -> "arm64-v8a"
+        "arm" -> "armeabi-v7a"
+        "x86_64" -> "x86_64"
+        "x86" -> "x86"
+        else -> Build.SUPPORTED_ABIS.firstOrNull()
+    }
 }
 
 internal fun installedApps(context: Context): Map<String, InstalledApp?> =
