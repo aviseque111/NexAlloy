@@ -1,0 +1,47 @@
+<resources>
+    <string name="app_name">NexAlloy On-Demand</string>
+    <string name="notification_channel">On-demand operations</string>
+    <string name="notification_channel_description">Progress while downloading patch bundles and applying patches on demand</string>
+
+    <string name="section_root">Root access</string>
+    <string name="root_checking">Checking root access…</string>
+    <string name="root_granted">Root access granted</string>
+    <string name="root_denied">Root access not granted</string>
+    <string name="root_description">Root is used only to read the installed stock APK, stage the patched APK in /data/local/tmp, bind-mount it in zygote mount namespaces, and remove the staged file. No modules, Zygisk, LSPosed, or root-stack changes are used.</string>
+    <string name="action_check_root">Check root</string>
+
+    <string name="section_patches">Morphe patches</string>
+    <string name="patches_none">No patch bundle downloaded yet.</string>
+    <string name="patches_cached">Morphe patches %1$s</string>
+    <string name="patches_details">%1$s · %2$s MB · SHA-256 %3$s…</string>
+    <string name="patches_description">Fetched from github.com/MorpheApp/morphe-patches releases. Update downloads a new bundle only when a newer official release is available. Cached bundles are cleared when the boot ID changes.</string>
+    <string name="action_update_patches">Update patches</string>
+
+    <string name="section_choose_app">Choose an app</string>
+    <string name="app_checking">Checking installed version…</string>
+    <string name="app_installed">Installed · version %1$s</string>
+    <string name="app_not_installed">Not installed</string>
+
+    <string name="section_apply">Apply on demand</string>
+    <string name="action_select_app">Select an app to patch</string>
+    <string name="action_apply_to">Apply patches to %1$s</string>
+    <string name="apply_description">Applies the Morphe default-enabled patches that support the installed version and form factor. Incompatible versions are refused. Patch effects stay active only until the next reboot; re-applying requires root and tapping Apply again.</string>
+    <string name="apply_root_required">Root access is required before patching.</string>
+
+    <string name="progress_working">Working…</string>
+    <string name="progress_applying">Applying patches</string>
+    <string name="progress_updating">Updating Morphe patches</string>
+    <string name="progress_checking_root">Checking root access</string>
+    <string name="result_failed">Operation failed</string>
+    <string name="result_applied_title">Patches applied</string>
+    <string name="result_applied_message">Applied %1$d Morphe patches to %2$s %3$s using patches %4$s.\n\nThe patched APK is bind-mounted until the next reboot. After rebooting, open this app and apply again.</string>
+    <string name="result_updated_title">Patches updated</string>
+    <string name="result_updated_message">Downloaded Morphe patches %1$s (%2$s) from GitHub releases.</string>
+    <string name="result_up_to_date_title">Already up to date</string>
+    <string name="result_up_to_date_message">Morphe patches %1$s is already the latest official release. No download was needed.</string>
+    <string name="error_root_required">Root access is required. Grant root to this app and tap Check root.</string>
+    <string name="error_unknown_app">Unknown app selection.</string>
+    <string name="error_unknown">Unknown error.</string>
+    <string name="error_interrupted">The operation was interrupted.</string>
+    <string name="action_ok">OK</string>
+</resources>
